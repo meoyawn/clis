@@ -19,9 +19,9 @@ type BlockedError struct {
 
 func (e *BlockedError) Error() string {
 	if e.Status == 0 {
-		return "Chrome did not renew the catalog protection cookie; complete the check in Chrome, then rerun the command"
+		return "the saved session has no unexpired protection cookie; run auth login, complete the check, then rerun the command"
 	}
-	return fmt.Sprintf("catalog protection rejected the request (HTTP %d); complete the check in Chrome, then rerun the command", e.Status)
+	return fmt.Sprintf("catalog protection rejected the request (HTTP %d); run auth login, complete the check, then rerun the command", e.Status)
 }
 
 type Client struct {

@@ -12,12 +12,15 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
 
 // Captured from Chrome's "Send without a note" action on 2026-10-26.
 // Request-stage interception cancelled the POST before it reached LinkedIn.
+// A note travels in the same body as customMessage, as LinkedIn's own web
+// client builds it (verifyQuotaAndCreateDashRequestV2, bundle saved 2026-10-27).
 const connectPath = "/voyager/api/voyagerRelationshipsDashMemberRelationships?action=verifyQuotaAndCreateV2&decorationId=com.linkedin.voyager.dash.deco.relationships.InvitationCreationResultWithInvitee-3"
 
 type connectionAvailability struct {
@@ -26,9 +29,14 @@ type connectionAvailability struct {
 	Evidence   string `json:"profile_evidence"`
 }
 
+// LinkedIn's limit for a connection note; some accounts are capped lower or
+// have a monthly quota, which the POST itself rejects.
+const maxConnectNote = 300
+
 type connectResult struct {
 	Sender    person `json:"sender"`
 	Recipient person `json:"recipient"`
+	Note      string `json:"note,omitempty"`
 	Sent      bool   `json:"sent"`
 	connectionAvailability
 	CheckedAt string `json:"checked_at"`
@@ -38,7 +46,8 @@ func runConnect(ctx context.Context, args []string, store authStore, stdout, std
 	fs := flag.NewFlagSet("people connect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _ = writeHelp(stderr, []string{"people", "connect"}) }
-	send := fs.Bool("send", false, "send the approved connection request without a note; otherwise preview only")
+	send := fs.Bool("send", false, "send the approved connection request; otherwise preview only")
+	note := fs.String("note", "", "approved plain-text note to send with the request")
 	positionals, err := parseFlags(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return writeHelp(stdout, []string{"people", "connect"})
@@ -53,18 +62,39 @@ func runConnect(ctx context.Context, args []string, store authStore, stdout, std
 	if err != nil {
 		return err
 	}
+	noteSet := false
+	fs.Visit(func(f *flag.Flag) { noteSet = noteSet || f.Name == "note" })
+	if err := validateConnectNote(*note, noteSet); err != nil {
+		return err
+	}
 	client, err := newLinkedinClient(store)
 	if err != nil {
 		return err
 	}
-	result, err := client.connect(ctx, ref, *send)
+	result, err := client.connect(ctx, ref, *send, *note)
 	if err != nil {
 		return err
 	}
 	return writeJSON(stdout, result)
 }
 
-func (c *linkedinClient) connect(ctx context.Context, ref profileRef, send bool) (connectResult, error) {
+func validateConnectNote(note string, set bool) error {
+	if !set {
+		return nil
+	}
+	if strings.TrimSpace(note) == "" {
+		return errors.New("--note is empty; omit it to send without a note")
+	}
+	if note != strings.TrimSpace(note) {
+		return errors.New("--note has leading or trailing whitespace")
+	}
+	if n := len(utf16.Encode([]rune(note))); n > maxConnectNote {
+		return fmt.Errorf("--note is %d characters; LinkedIn allows %d", n, maxConnectNote)
+	}
+	return nil
+}
+
+func (c *linkedinClient) connect(ctx context.Context, ref profileRef, send bool, note string) (connectResult, error) {
 	recipient, err := c.profile(ctx, ref)
 	if err != nil {
 		return connectResult{}, err
@@ -91,11 +121,19 @@ func (c *linkedinClient) connect(ctx context.Context, ref profileRef, send bool)
 		return connectResult{}, err
 	}
 	result := connectResult{Sender: sender.person, Recipient: recipient.person, connectionAvailability: state, CheckedAt: time.Now().UTC().Format(time.RFC3339)}
+	if !state.Pending {
+		// A pending invitation is left as it is, so the note is not part of it.
+		result.Note = note
+	}
 	if !send || state.Pending {
 		return result, nil
 	}
-	// No note, tracking payload, guessed invitation ID, or alternate endpoint.
-	body, err := json.Marshal(map[string]any{"invitee": map[string]any{"inviteeUnion": map[string]string{"memberProfile": recipient.ProfileURN}}})
+	// No tracking payload, guessed invitation ID, or alternate endpoint.
+	payload := map[string]any{"invitee": map[string]any{"inviteeUnion": map[string]string{"memberProfile": recipient.ProfileURN}}}
+	if note != "" {
+		payload["customMessage"] = note
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return connectResult{}, fmt.Errorf("encode connection request: %w", err)
 	}

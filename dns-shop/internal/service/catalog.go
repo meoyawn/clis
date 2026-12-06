@@ -488,7 +488,7 @@ type StoreCity struct {
 
 var cityNameRe = regexp.MustCompile(`"cityName":("(?:[^"\\]|\\.)*")`)
 
-// SessionCity reads the imported city cookies without a request.
+// SessionCity reads the session's city cookies without a request.
 func SessionCity(s Session) StoreCity {
 	var city StoreCity
 	signed := false
@@ -513,14 +513,14 @@ func SessionCity(s Session) StoreCity {
 	return city
 }
 
-// RequireCity fails unless the imported session is pinned to slug.
+// RequireCity fails unless the session is pinned to slug.
 func RequireCity(s Session, slug string) error {
 	got := SessionCity(s)
 	if got.Slug == slug {
 		return nil
 	}
 	if got.Slug == "" {
-		return fmt.Errorf("the imported session has no selected city; choose %s on %s in Chrome, then run auth import", slug, Origin)
+		return fmt.Errorf("the session has no selected city; run auth login and choose %s there", slug)
 	}
-	return fmt.Errorf("the imported session city is %s (%s), not %s; switch the city on %s in Chrome, then run auth import", got.Slug, got.Name, slug, Origin)
+	return fmt.Errorf("the session city is %s (%s), not %s; run auth login and choose the city there", got.Slug, got.Name, slug)
 }

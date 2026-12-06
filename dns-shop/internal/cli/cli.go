@@ -8,13 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/meoyawn/clis/dns-shop/internal/domain"
 	"github.com/meoyawn/clis/dns-shop/internal/service"
+	"github.com/meoyawn/clis/dns-shop/internal/webview"
 )
 
 const usage = `dns-shop — public DNS (dns-shop.ru) catalog; JSON output
@@ -22,6 +21,7 @@ const usage = `dns-shop — public DNS (dns-shop.ru) catalog; JSON output
 Usage:
   dns-shop search QUERY [--category ID] [--filter KEY=VALUE]... [--include-filters]
   dns-shop details PRODUCT_URL_OR_CODE
+  dns-shop auth login
   dns-shop auth import [--browser chrome] [--browser-profile Default]
   dns-shop auth status
 
@@ -50,10 +50,10 @@ price=MIN-MAX, stock uses now/today/tomorrow/later/out_of_stock.
 has_more says whether a next page exists; total is the site's match count.
 
 The site prices and stocks pages for the city saved in a server-signed cookie,
-which only the browser can change. Commands refuse to run unless the imported
-session's city matches --city; to use another city, select it on dns-shop.ru in
-Chrome, run auth import, and pass --city with its slug. city in the output is
-the session city's display name.
+which only the site can change. Commands refuse to run unless the session's
+city matches --city; to use another city, select it in the auth login window
+and pass --city with its slug. city in the output is the session city's
+display name.
 
 price/old_price are RUB for the city. rating/review_count are what the site
 shows on the card; colour variants of one model often share them.
@@ -68,15 +68,15 @@ search request to resolve the product URL.
 No images are fetched automatically. Download selected URLs with curl/wget and
 view saved files locally. There is no image subcommand.
 
-Requests without browser cookies are rejected by Qrator protection.
-Import the existing Chrome session with sweetcookie; import/status are local
-and make no HTTP requests. Only protection, city and language cookies are
-saved, with owner-only permissions; account, cart and analytics cookies are
-excluded. When the protection cookie is stale, or a request hits a protection
-page or HTTP 401/403/429, the command re-reads Chrome's cookies, opening the
-storefront in a background Chrome tab so Chrome renews them, and retries once.
-If Chrome has no fresh cookie within 90s, it brings Chrome to the front and
-exits; the human completes the check and reruns.
+Requests without a Qrator protection cookie are rejected. auth login shows the
+storefront in this CLI's own window with a fresh anonymous session; a person
+completes any check, selects the city and closes the window. --timeout does not
+limit it. auth import instead reads the cookies Chrome already holds. Only
+protection, city and language cookies are saved, with owner-only permissions;
+account, cart and analytics cookies are excluded. auth status and auth import
+make no HTTP requests. No command opens a browser. When the protection cookie
+is missing or expired, or a request hits a protection page or HTTP 401/403/429,
+the command exits without retrying; a person runs auth login, then reruns it.
 `
 
 type repeated []string
@@ -151,8 +151,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if command == "details" && fs.NArg() != 1 {
 		return fmt.Errorf("details requires exactly one product URL or code")
 	}
-	if command == "auth" && (fs.NArg() != 1 || (fs.Arg(0) != "import" && fs.Arg(0) != "status")) {
-		return fmt.Errorf("auth requires import or status")
+	if command == "auth" && (fs.NArg() != 1 || (fs.Arg(0) != "login" && fs.Arg(0) != "import" && fs.Arg(0) != "status")) {
+		return fmt.Errorf("auth requires login, import or status")
 	}
 	if *sessionPath == "" {
 		p, err := service.SessionPath()
@@ -162,10 +162,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		*sessionPath = p
 	}
 	if command == "auth" {
+		loginCtx := ctx
 		ctx, cancel := context.WithTimeout(ctx, *timeout)
 		defer cancel()
 		if browser != "chrome" {
 			return fmt.Errorf("browser %q is unsupported; use chrome", browser)
+		}
+		if fs.Arg(0) == "login" {
+			// The person decides how long the window stays open.
+			if err := login(loginCtx, *sessionPath); err != nil {
+				return err
+			}
 		}
 		if fs.Arg(0) == "import" {
 			status, err := service.ImportSession(ctx, *sessionPath, profile, *ua)
@@ -187,42 +194,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err = service.RequireCity(s, *city); err != nil {
 		return err
 	}
-	profile = s.Profile
-	if profile == "" {
-		profile = "Default"
+	if service.FreshProtection(s) == "" {
+		return &service.BlockedError{}
 	}
-	if service.FreshProtection(s, protectionMargin) == "" {
-		if s, err = refreshSession(ctx, *sessionPath, profile, s.UserAgent, service.Origin+"/", ""); err != nil {
-			return err
-		}
+	if *ua != "" {
+		s.UserAgent = *ua
 	}
-	fetch := func(s service.Session) (any, *service.Client, error) {
-		if *ua != "" {
-			s.UserAgent = *ua
-		}
-		if err := service.RequireCity(s, *city); err != nil {
-			return nil, nil, err
-		}
-		client, err := service.NewClient(s)
-		if err != nil {
-			return nil, nil, err
-		}
-		ctx, cancel := context.WithTimeout(ctx, *timeout)
-		defer cancel()
-		if command == "search" {
-			r, err := client.Search(ctx, strings.Join(fs.Args(), " "), o)
-			return r, client, err
-		}
-		r, err := client.Details(ctx, fs.Arg(0))
-		return r, client, err
+	client, err := service.NewClient(s)
+	if err != nil {
+		return err
 	}
-	result, client, err := fetch(s)
-	var blocked *service.BlockedError
-	if errors.As(err, &blocked) {
-		if s, err = refreshSession(ctx, *sessionPath, profile, s.UserAgent, chromeTarget(blocked.URL), service.FreshProtection(s, 0)); err != nil {
-			return err
-		}
-		result, client, err = fetch(s)
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	var result any
+	if command == "search" {
+		result, err = client.Search(ctx, strings.Join(fs.Args(), " "), o)
+	} else {
+		result, err = client.Details(ctx, fs.Arg(0))
 	}
 	if err != nil {
 		return err
@@ -233,83 +221,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return writeJSON(stdout, result)
 }
 
-const (
-	protectionMargin = 30 * time.Second
-	refreshWait      = 90 * time.Second
-)
-
-// refreshSession re-imports Chrome's cookies until it holds a protection cookie
-// other than stale. Chrome renews the cookie only when it loads the storefront,
-// so a background tab is opened once if the first import is not fresh.
-func refreshSession(ctx context.Context, path, profile, ua, target, stale string) (service.Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, refreshWait)
-	defer cancel()
-	opened := false
-	for {
-		if _, err := service.ImportSession(ctx, path, profile, ua); err == nil {
-			if s, err := service.LoadSession(path); err == nil {
-				if v := service.FreshProtection(s, protectionMargin); v != "" && v != stale {
-					return s, nil
-				}
-			}
-		}
-		if !opened {
-			if err := openChrome(ctx, target, true); err != nil {
-				return service.Session{}, fmt.Errorf("open Chrome to renew the catalog session: %w", err)
-			}
-			opened = true
-		}
-		select {
-		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return service.Session{}, &service.BlockedError{URL: target}
-			}
-			return service.Session{}, ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
+// login saves the allow-listed cookies of the window a person just closed.
+func login(ctx context.Context, path string) error {
+	visit, err := webview.Login(ctx, service.Name+": finish the check and choose a city, then close this window", service.Origin+"/")
+	if err != nil {
+		return err
 	}
-}
-
-// chromeTarget maps JSON endpoints to a page Chrome can render.
-func chromeTarget(target string) string {
-	if strings.Contains(target, "/ajax-state/") || strings.Contains(target, "/microdata/") || strings.Contains(target, "/characteristics/") || strings.Contains(target, "/filters/") {
-		return service.Origin + "/"
-	}
-	return target
-}
-
-func openChrome(ctx context.Context, target string, background bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		args := []string{"-a", "Google Chrome", target}
-		if background {
-			args = append([]string{"-g"}, args...)
-		}
-		cmd = exec.CommandContext(ctx, "open", args...)
-	case "windows":
-		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target)
-	default:
-		cmd = exec.CommandContext(ctx, "xdg-open", target)
-	}
-	return cmd.Run()
-}
-
-func reportError(ctx context.Context, err error, stderr io.Writer) {
-	fmt.Fprintln(stderr, service.Name+":", err)
-	var blocked *service.BlockedError
-	if !errors.As(err, &blocked) {
-		return
-	}
-	target := chromeTarget(blocked.URL)
-	if openErr := openChrome(ctx, target, false); openErr != nil {
-		fmt.Fprintln(stderr, "Open manually in Chrome:", target)
-	} else {
-		fmt.Fprintln(stderr, "Opened in Chrome:", target)
-	}
-	fmt.Fprintln(stderr, "Complete the check manually, then rerun the original command.")
+	return service.SaveLogin(path, visit.UserAgent, visit.Cookies)
 }
 
 func parseOptions(fs *flag.FlagSet, args []string) error {

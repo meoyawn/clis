@@ -127,7 +127,10 @@ func nativeConnectNavigationAvailable(doc *html.Node, target person, ref profile
 	found := false
 	for _, row := range data {
 		data.walk(row, func(control map[string]any) {
-			if control["componentKey"] != key && control["componentkey"] != key {
+			// The key sits on the control itself or, since 2026-12, on its
+			// buttonProps beside the triggers.
+			props, _ := control["buttonProps"].(map[string]any)
+			if control["componentKey"] != key && control["componentkey"] != key && props["componentkey"] != key {
 				return
 			}
 			data.walk(control, func(action map[string]any) {

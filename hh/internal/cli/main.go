@@ -167,7 +167,7 @@ Usage: hh [--profile Default] [--base-url https://kazan.hh.ru] COMMAND
       Use --no-letter instead of --text-file only for an explicitly empty letter.
   application submit --draft FILE [--send --approved SHA256] [--output FILE]
       Without --send, show the saved package locally. Sending requires BOTH
-      flags and the human's instruction to apply; --approved takes the
+      flags and the human's approval of the package; --approved takes the
       review_sha256 of the unchanged prepared package so exactly it is sent.
       Fresh preflight rejects changed content, prior applications, restrictions,
       changed questions and unsupported forms. POST once, then verify the topic/resume
@@ -304,9 +304,8 @@ No automatic retries. Stop on 429 (honor Retry-After), auth redirects, CAPTCHA,
 checkpoints, or restrictions. For an uncertain write, inspect get/view before
 retrying. A 200 alone is not proof: update verifies readback and print view.
 Print view is the resume content an employer sees; it does not change visibility.
-Only application submit with both explicit sending flags can apply to a job;
-the human's instruction to apply authorizes it. Chat replies need the human's
-approval of the exact preview. Other commands never apply. No command solves
+Only application submit with both explicit sending flags can apply to a job.
+Applications and chat replies need the human's approval of the exact content. Other commands never apply. No command solves
 CAPTCHA or requests SMS codes.
 
 Backups default to $XDG_STATE_HOME/hh/backups (or ~/.local/state/hh/backups).
@@ -439,7 +438,7 @@ func run(ctx context.Context, args []string) error {
 	answersFile := options.String("answers-file", "", "JSON mapping native question IDs to exact reviewed answers")
 	noLetter := options.Bool("no-letter", false, "explicitly prepare without a letter")
 	draftFile := options.String("draft", "", "saved application package")
-	send := options.Bool("send", false, "send under the human's instruction to apply")
+	send := options.Bool("send", false, "send the package the human approved")
 	approved := options.String("approved", "", "review_sha256 of the unchanged prepared package")
 	harPath := options.String("har", "", "recorded letter success receipt; read only, never replay")
 	negotiationFilter := options.String("filter", "active", "negotiation list: active, all or deleted")

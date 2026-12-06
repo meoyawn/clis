@@ -209,12 +209,20 @@ with mode 0600 and is never overwritten. It can contain private profile data.
 ```sh
 go run . people connect https://www.linkedin.com/in/example-person/
 go run . people connect example-person --send
+go run . people connect example-person --note "Approved note text" --send
 ```
 
 Run from this module. The default is a read-only preview with the signed-in
-sender, resolved recipient, empty `note`, `can_connect`, `pending`,
+sender, resolved recipient, `note` when given, `can_connect`, `pending`,
 `profile_evidence`, `sent` and `checked_at`. Review the exact sender and recipient
-with the human before using `--send`. This command sends without a note only.
+with the human before using `--send`. `--note` adds an approved plain-text note
+of up to 300 characters, sent as `customMessage` in the same POST; review its
+exact text too. The field comes from LinkedIn's web client
+(`verifyQuotaAndCreateDashRequestV2`), not from a captured request. The readback
+confirms the invitation, not the note text. LinkedIn rejects the POST when the
+account's note quota is used up or the note is over the account's own limit:
+a 265-character note got HTTP 400 `CUSTOM_MESSAGE_TOO_LONG` on 5 December 2026,
+so accounts without Premium are capped lower, at 200 by LinkedIn's stated limit.
 
 The profile must expose a Connect control bound to that recipient's member ID,
 name and invitation URL. Controls under More are supported by reading the exact

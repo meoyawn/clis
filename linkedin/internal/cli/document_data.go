@@ -112,7 +112,17 @@ func readDocumentData(doc *html.Node) documentData {
 		if n.Type != html.ElementNode || n.Data != "script" || n.FirstChild == nil || n.FirstChild.Type != html.TextNode {
 			continue
 		}
-		text, ok := strings.CutPrefix(strings.TrimSpace(n.FirstChild.Data), "window.__como_rehydration__ =")
+		script := strings.TrimSpace(n.FirstChild.Data)
+		// Since 2026-12 the page starts with an empty array and streams each
+		// chunk as its own window.__como_rehydration__.push('...') script.
+		if pushed, ok := strings.CutPrefix(script, "window.__como_rehydration__.push("); ok {
+			chunk, tail, ok := readStringLiteral(strings.TrimSpace(pushed))
+			if tail = strings.TrimSpace(tail); ok && (tail == ")" || tail == ");") {
+				flight.WriteString(chunk)
+			}
+			continue
+		}
+		text, ok := strings.CutPrefix(script, "window.__como_rehydration__ =")
 		if !ok {
 			continue
 		}

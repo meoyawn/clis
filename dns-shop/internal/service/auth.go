@@ -17,7 +17,7 @@ import (
 
 const BrowserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 
-// protectionCookie is the Qrator session cookie that Chrome renews on page loads.
+// protectionCookie is the Qrator session cookie the storefront sets after its check.
 const protectionCookie = "qrator_jsid2"
 
 type Session struct {
@@ -74,11 +74,11 @@ func LoadSession(path string) (Session, error) {
 		return Session{}, fmt.Errorf("decode saved session: %w", err)
 	}
 	if s.ImportedAt.IsZero() || s.UserAgent == "" || strings.ContainsAny(s.UserAgent, "\r\n") {
-		return Session{}, fmt.Errorf("invalid saved session; run auth import again")
+		return Session{}, fmt.Errorf("invalid saved session; run auth login")
 	}
 	for _, c := range s.Cookies {
 		if !validCookie(c) {
-			return Session{}, fmt.Errorf("saved session contains an unsupported cookie; run auth import again")
+			return Session{}, fmt.Errorf("saved session contains an unsupported cookie; run auth login")
 		}
 	}
 	return s, nil
@@ -162,11 +162,36 @@ func ImportSession(ctx context.Context, path, profile, ua string) (*AuthStatus, 
 	return SessionStatus(path, s), nil
 }
 
-// FreshProtection returns the value of a protection cookie that stays valid for
-// at least margin, or "" when the session has none.
-func FreshProtection(s Session, margin time.Duration) string {
+// SaveLogin stores the allow-listed cookies of a person's web view session,
+// with the User-Agent of the engine that received them.
+func SaveLogin(path, ua string, cookies []*http.Cookie) error {
+	if ua == "" || strings.ContainsAny(ua, "\r\n") {
+		return fmt.Errorf("the web view reported no usable user-agent")
+	}
+	s := Session{UserAgent: ua, ImportedAt: time.Now().UTC()}
+	for _, c := range cookies {
+		saved := SavedCookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Secure: c.Secure, HTTPOnly: c.HttpOnly}
+		if saved.Path == "" {
+			saved.Path = "/"
+		}
+		if !c.Expires.IsZero() {
+			expires := c.Expires.UTC()
+			saved.Expires = &expires
+		}
+		if validCookie(saved) {
+			s.Cookies = append(s.Cookies, saved)
+		}
+	}
+	if FreshProtection(s) == "" {
+		return fmt.Errorf("the window was closed before the site finished its check; the saved session is unchanged")
+	}
+	return SaveSession(path, s)
+}
+
+// FreshProtection returns the value of an unexpired protection cookie, or "".
+func FreshProtection(s Session) string {
 	for _, c := range s.Cookies {
-		if c.Name == protectionCookie && (c.Expires == nil || c.Expires.After(time.Now().Add(margin))) {
+		if c.Name == protectionCookie && (c.Expires == nil || c.Expires.After(time.Now())) {
 			return c.Value
 		}
 	}

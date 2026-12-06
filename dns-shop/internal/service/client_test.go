@@ -192,12 +192,35 @@ func TestRequireCityReadsSignedCityCookie(t *testing.T) {
 	if err := RequireCity(s, "kazan"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RequireCity(s, "moscow"); err == nil || !strings.Contains(err.Error(), "auth import") {
+	if err := RequireCity(s, "moscow"); err == nil || !strings.Contains(err.Error(), "auth login") {
 		t.Fatalf("mismatched city err=%v", err)
 	}
 	// The unsigned slug alone does not select the city on the server.
 	if err := RequireCity(Session{Cookies: s.Cookies[1:]}, "kazan"); err == nil {
 		t.Fatal("accepted a session without the signed city cookie")
+	}
+}
+
+func TestSaveLoginKeepsOnlyAnonymousCookiesAndRejectsUnfinishedCheck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config", "session.json")
+	protection := &http.Cookie{Name: "qrator_jsid2", Value: "synthetic", Domain: ".dns-shop.ru", Path: "/", Expires: time.Now().Add(time.Hour)}
+	account := &http.Cookie{Name: "auth_access_token", Value: "synthetic", Domain: ".dns-shop.ru", Path: "/"}
+	if err := SaveLogin(path, "engine", []*http.Cookie{protection, account}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSession(path)
+	if err != nil || s.UserAgent != "engine" || len(s.Cookies) != 1 || s.Cookies[0].Name != "qrator_jsid2" {
+		t.Fatalf("session=%+v err=%v", s, err)
+	}
+	expired := *protection
+	expired.Expires = time.Now().Add(-time.Hour)
+	for _, cookies := range [][]*http.Cookie{nil, {account}, {&expired}} {
+		if err := SaveLogin(path, "other", cookies); err == nil {
+			t.Fatalf("saved an unfinished check: %v", cookies)
+		}
+	}
+	if s, err = LoadSession(path); err != nil || s.UserAgent != "engine" {
+		t.Fatalf("unfinished check replaced the session: %+v err=%v", s, err)
 	}
 }
 

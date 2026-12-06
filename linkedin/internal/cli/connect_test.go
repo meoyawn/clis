@@ -55,10 +55,19 @@ func nativeInvitePrimaryFlight() string {
 	return `1:{"componentKey":"ConnectButtonstate:invitation:urn:li:member:123456_connect","children":{"triggers":[{"action":{"actions":[{"$type":"proto.sdui.actions.core.Navigate","value":{` + nativeInviteContent + `}}]}}]}}` + "\n"
 }
 
+// The 2026-12 page shape: an empty array, then one single-quoted push per
+// chunk, with the control's key on buttonProps beside its triggers.
+func streamedNativeInviteScript() string {
+	flight := `1:["$","$L2",null,{"buttonProps":{"text":["Connect"],"componentkey":"ConnectButtonstate:invitation:urn:li:member:123456_connect","aria-label":"Invite Example Person to connect"},"triggers":[{"action":{"actions":[{"$type":"proto.sdui.actions.core.Navigate","value":{` + nativeInviteContent + `}}]}}]}]`
+	return `<script>window.__como_rehydration__ = [];</script><script>window.__como_rehydration__.push('` +
+		strings.ReplaceAll(flight, "<", `\x3C`) + `\n');</script>`
+}
+
 func TestConnectPreviewSendAndUncertainOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		send        bool
+		note        string
 		before      string
 		after       string
 		postStatus  int
@@ -75,11 +84,16 @@ func TestConnectPreviewSendAndUncertainOutcomes(t *testing.T) {
 		{name: "pending preview", before: pendingControl, wantReads: 1, wantPending: true},
 		{name: "pending send is a no-op", send: true, before: pendingControl, wantReads: 1, wantPending: true},
 		{name: "send confirmed by pending", send: true, before: connectControl, after: pendingControl, wantPosts: 1, wantReads: 2, wantSent: true, wantPending: true},
+		{name: "note preview is read only", note: "Здравствуйте! \"Note\"", before: connectControl, wantReads: 1, wantCan: true},
+		{name: "note send confirmed by pending", send: true, note: "Здравствуйте! \"Note\"", before: connectControl, after: pendingControl, wantPosts: 1, wantReads: 2, wantSent: true, wantPending: true},
+		{name: "pending send drops the note", send: true, note: "Unsent", before: pendingControl, wantReads: 1, wantPending: true},
 		{name: "More menu preview", before: connectionMenuScript(t, connectionMenuFlight), wantReads: 1, wantCan: true},
 		{name: "More menu pending is a no-op", send: true, before: connectionMenuScript(t, pendingMenuFlight()), wantReads: 1, wantPending: true},
 		{name: "More menu send confirmed by pending", send: true, before: connectionMenuScript(t, connectionMenuFlight), after: connectionMenuScript(t, pendingMenuFlight()), wantPosts: 1, wantReads: 2, wantSent: true, wantPending: true},
 		{name: "native invitation screen confirmed by pending", send: true, before: connectionMenuScript(t, nativeInviteMenuFlight()), after: connectionMenuScript(t, pendingMenuFlight()), wantPosts: 1, wantReads: 2, wantSent: true, wantPending: true},
 		{name: "primary native invitation confirmed by pending", send: true, before: strings.Replace(connectControl, "/preload/custom-invite/?vanityName=example-person", "https://www.linkedin.com/", 1) + connectionMenuScript(t, nativeInvitePrimaryFlight()), after: pendingControl, wantPosts: 1, wantReads: 2, wantSent: true, wantPending: true},
+		{name: "streamed native invitation preview", before: strings.Replace(connectControl, "/preload/custom-invite/?vanityName=example-person", "https://www.linkedin.com/", 1) + streamedNativeInviteScript(), wantReads: 1, wantCan: true},
+		{name: "streamed native invitation for another member", before: strings.Replace(connectControl, "/preload/custom-invite/?vanityName=example-person", "https://www.linkedin.com/", 1) + strings.Replace(streamedNativeInviteScript(), `"memberId":"123456"`, `"memberId":"999999"`, 1), wantReads: 1, wantError: true},
 		{name: "HTTP success is not confirmation", send: true, before: connectControl, after: connectControl, wantPosts: 1, wantReads: 2, wantError: true},
 		{name: "readback cannot confirm a different member", send: true, before: connectControl, after: strings.ReplaceAll(pendingControl, "123456", "999999"), wantPosts: 1, wantReads: 2, wantError: true},
 		{name: "transport failure is not retried", send: true, before: connectControl, postError: true, wantPosts: 1, wantReads: 1, wantError: true},
@@ -117,6 +131,10 @@ func TestConnectPreviewSendAndUncertainOutcomes(t *testing.T) {
 				if err := json.Unmarshal(body, &payload); err != nil {
 					t.Fatal(err)
 				}
+				if got, _ := payload["customMessage"].(string); got != tc.note || (tc.note == "") != (payload["customMessage"] == nil) {
+					t.Fatalf("wrong note: %s", body)
+				}
+				delete(payload, "customMessage")
 				encoded, err := json.Marshal(payload)
 				if err != nil || string(encoded) != `{"invitee":{"inviteeUnion":{"memberProfile":"urn:li:fsd_profile:ACoExamplePerson"}}}` {
 					t.Fatalf("wrong target or unexpected note/tracking fields: %s; %v", body, err)
@@ -133,7 +151,7 @@ func TestConnectPreviewSendAndUncertainOutcomes(t *testing.T) {
 				}
 				return response, nil
 			})
-			result, err := client.connect(context.Background(), profileRef{Slug: "example-person"}, tc.send)
+			result, err := client.connect(context.Background(), profileRef{Slug: "example-person"}, tc.send, tc.note)
 			if posts != tc.wantPosts || reads != tc.wantReads {
 				t.Fatalf("requests: posts=%d reads=%d; wanted %d/%d; error=%v", posts, reads, tc.wantPosts, tc.wantReads, err)
 			}
@@ -143,7 +161,12 @@ func TestConnectPreviewSendAndUncertainOutcomes(t *testing.T) {
 				}
 				return
 			}
+			wantNote := tc.note
+			if tc.wantPending && !tc.wantSent {
+				wantNote = ""
+			}
 			if err != nil || result.Sent != tc.wantSent || result.CanConnect != tc.wantCan || result.Pending != tc.wantPending || result.Evidence == "" ||
+				result.Note != wantNote ||
 				result.Sender.Name != "Example Sender" || result.Sender.ProfileURN != testMailbox || result.Recipient.ProfileURN != "urn:li:fsd_profile:ACoExamplePerson" {
 				t.Fatalf("wrong connection result: %+v; %v", result, err)
 			}
@@ -198,7 +221,7 @@ func TestConnectRejectsUnverifiedControlsBeforePosting(t *testing.T) {
 			if ref.ID == "" {
 				ref.Slug = "example-person"
 			}
-			result, err := client.connect(context.Background(), ref, true)
+			result, err := client.connect(context.Background(), ref, true, "")
 			if err == nil || result.Sent {
 				t.Fatalf("unverified target accepted: %+v; %v", result, err)
 			}
@@ -233,4 +256,27 @@ func connectionTestClient(t *testing.T, document func() (*http.Response, error),
 		}
 	})}
 	return client
+}
+
+func TestValidateConnectNote(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		note    string
+		set     bool
+		wantErr bool
+	}{
+		{name: "no note"},
+		{name: "plain note", note: "Hello", set: true},
+		{name: "at the limit", note: strings.Repeat("я", maxConnectNote), set: true},
+		{name: "over the limit", note: strings.Repeat("я", maxConnectNote+1), set: true, wantErr: true},
+		{name: "empty", set: true, wantErr: true},
+		{name: "blank", note: "  ", set: true, wantErr: true},
+		{name: "padded", note: "Hello ", set: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateConnectNote(tc.note, tc.set); (err != nil) != tc.wantErr {
+				t.Fatalf("validateConnectNote(%q) = %v", tc.note, err)
+			}
+		})
+	}
 }

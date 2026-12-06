@@ -17,7 +17,7 @@ Commands:
   people search <query>...    Search people with one or more keyword queries
   people profile <person>     Read profile details and experience
   people mutuals <person>     Find shared first-degree connections
-  people connect <person>     Preview or send a connection request without a note
+  people connect <person>     Preview or send a connection request, optionally with a note
   experience update <person> Preview or update your experience description
   experience link <person>   Add or replace an experience link card
   profile headline <person>  Preview or update your own profile headline
@@ -260,31 +260,38 @@ Output includes profile, search_url, profile_evidence, people, returned,
 has_more, and verified.
 `
 
-const connectHelp = `Preview or send one LinkedIn connection request without a note.
+const connectHelp = `Preview or send one LinkedIn connection request, optionally with a note.
 
 Usage:
-  linkedin people connect <person> [--send]
+  linkedin people connect <person> [--note TEXT] [--send]
 
 Accepts a profile slug, /in/ URL, or urn:li:fsd_profile identifier.
 
 Options:
-      --send                Send only after approval of this sender and recipient
+      --note TEXT           Approved plain-text note, up to 300 characters
+      --send                Send only after approval of this sender, recipient and note
   -h, --help                Show help
 
 Examples:
   linkedin people connect https://www.linkedin.com/in/example-person/
   linkedin people connect example-person --send
+  linkedin people connect example-person --note "Approved note text" --send
 
 Default is read-only: identify sender and recipient, then verify the exact
 target's Connect or Pending control, including the active More-menu state.
 Output includes sender, recipient,
-note (always empty), can_connect, pending, profile_evidence, sent and checked_at.
+note (when given), can_connect, pending, profile_evidence, sent and checked_at.
 Pending invitations are a no-op, including with --send. Already connected,
 restricted, unsupported or ambiguous profiles never trigger a POST.
+A pending invitation keeps whatever it was sent with; the note is dropped.
 
 With --send, make one observed verifyQuotaAndCreateV2 POST, then read the profile
 once. sent:true requires a confirmed Pending control; it does not mean accepted.
-No automatic retries, withdrawals, invitation acceptance, notes or bulk sends.
+The note travels in that POST as customMessage. The readback confirms the
+invitation, not the note text; LinkedIn rejects the POST when the account's
+note quota or length limit is exceeded, and nothing is sent. Accounts without
+Premium are capped at 200 characters (HTTP 400 CUSTOM_MESSAGE_TOO_LONG).
+No automatic retries, withdrawals, invitation acceptance or bulk sends.
 After an uncertain outcome, inspect with people connect before deciding to retry.
 Four sequential GETs for preview; a new send adds one POST and one GET.
 `
