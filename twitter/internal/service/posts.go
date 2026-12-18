@@ -63,11 +63,18 @@ type tweetRecord struct {
 	Views struct {
 		Count string `json:"count"`
 	} `json:"views"`
+	// Long posts keep their complete text and its URL entities in the note;
+	// details/legacy full_text is then a truncated preview.
 	Note struct {
-		Result struct {
-			Text string `json:"text"`
-		} `json:"result"`
-	} `json:"note_tweet_results"`
+		Results struct {
+			Result struct {
+				Text      string `json:"text"`
+				EntitySet struct {
+					URLs []urlEntity `json:"urls"`
+				} `json:"entity_set"`
+			} `json:"result"`
+		} `json:"note_tweet_results"`
+	} `json:"note_tweet"`
 }
 
 func (t *tweetRecord) UnmarshalJSON(data []byte) error {
@@ -138,11 +145,11 @@ func (t tweetRecord) post() (domain.Post, error) {
 	if t.Type != "Tweet" || t.ID == "" || t.ID != t.Legacy.ID || owner.ID != t.Legacy.AuthorID {
 		return domain.Post{}, fmt.Errorf("post response contains inconsistent activity or author identity")
 	}
-	text := t.Legacy.Text
-	if t.Note.Result.Text != "" {
-		text = t.Note.Result.Text
+	text, urls := t.Legacy.Text, t.Legacy.Entities.URLs
+	if note := t.Note.Results.Result; note.Text != "" {
+		text, urls = note.Text, append(note.EntitySet.URLs[:len(note.EntitySet.URLs):len(note.EntitySet.URLs)], urls...)
 	}
-	for _, entity := range t.Legacy.Entities.URLs {
+	for _, entity := range urls {
 		if entity.URL != "" && entity.Expanded != "" {
 			text = strings.ReplaceAll(text, entity.URL, entity.Expanded)
 		}

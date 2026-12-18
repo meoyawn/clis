@@ -31,8 +31,10 @@ make a network request or prove that X still accepts the session.
 
 Network commands first read X's signed-in `/home` bootstrap and verify the viewer
 against the imported cookie identity. The redesigned `x-web` site exposes
-`window.__INITIAL_DATA__` and streams JSON results in router scripts. Reads decode
-those JSON string literals directly, without executing the scripts. Account and
+`window.__INITIAL_DATA__` and streams JSON results in router scripts: successful
+Relay results are `result:{kind:0,value:"JSON"}` (inspected 18 December 2026) or the
+older `{kind:"Result.Ok",value:"JSON"}`. Reads decode those JSON string literals
+directly, without executing the scripts. Account and
 profile identities must agree; a later page switching accounts stops the command.
 The classic `__INITIAL_STATE__`/GraphQL client remains supported.
 
@@ -73,7 +75,8 @@ never committed or printed. Cookies are restricted to `x.com`, `api.x.com` and
 the observed `upload.x.com` endpoint; they never accompany public bundle requests.
 Scripts, telemetry and browser actions are not executed by the CLI.
 
-`posts read` returns the exact focal post's author, expanded URLs, creation time,
+`posts read` returns the exact focal post's author, full text (long posts from their
+note), expanded URLs, creation time,
 reply target, native media IDs, direct image URLs (`image_urls`, from photo
 `media_url_https` fields) and available views/engagement counters. These public
 CDN URLs can be fetched without session credentials. Video/GIF thumbnails are

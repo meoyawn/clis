@@ -15,7 +15,11 @@ import (
 )
 
 var pageScripts = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script\s*>`)
-var streamedResult = regexp.MustCompile(`kind:\s*"Result\.Ok",\s*value:\s*`)
+
+// Successful Relay results are serialized either as {kind:"Result.Ok",value:…}
+// or, since December 2026, as result:$R[n]={kind:0,value:…} inside router
+// messages and later streamed chunks. Other numeric kinds are not results.
+var streamedResult = regexp.MustCompile(`(?:kind:\s*"Result\.Ok"|\bresult:\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*kind:\s*0),\s*value:\s*`)
 
 type pageIdentity struct {
 	ID     string `json:"viewerId"`

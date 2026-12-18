@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -107,5 +109,61 @@ func TestRedesignedSessionReadsConversation(t *testing.T) {
 				t.Fatalf("redesigned conversation lost media or invented relatives: %+v", conversation)
 			}
 		})
+	}
+}
+
+// testdata/x-web-post.html is a synthetic page in the x-web serialization
+// captured on 18 December 2026: router-dehydrated Relay messages carry
+// result:{kind:0,value:"JSON"}, and TweetDetail arrives in a later streamed chunk.
+func TestXWebPostPageReadsConversation(t *testing.T) {
+	page, err := os.ReadFile("testdata/x-web-post.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpClient := HTTPClient()
+	httpClient.Transport = timelineTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Host != "x.com" || (r.URL.Path != "/home" && r.URL.Path != "/author/status/123") {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(page)))}, nil
+	})
+	client := NewClient(httpClient, Session{AuthToken: "synthetic-auth", CSRF: "synthetic-csrf", TWID: "u%3D42"})
+	owner, err := client.Bootstrap(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (domain.Profile{ID: "42", Handle: "example", Name: "Example Viewer", URL: "https://x.com/example", Followers: 12}); owner != want {
+		t.Fatalf("signed-in profile = %+v, want %+v", owner, want)
+	}
+	ref, err := domain.NewPostRef("https://x.com/author/status/123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.ReadConversation(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := func(n int64) *int64 { return &n }
+	author := domain.Profile{ID: "7", Handle: "author", Name: "Example Author", URL: "https://x.com/author", Followers: 900}
+	want := domain.Conversation{
+		Post: domain.Post{ID: "123", URL: "https://x.com/author/status/123", Author: author,
+			Text:      "Part two of the synthetic thread & its notes.\n\n- first point\n\n- second point, with the guide at https://example.com/guide\n\n- third point that only the long-form note contains",
+			CreatedAt: "Fri Dec 18 07:47:40 +0000 2026", ReplyTo: "100", MediaIDs: []string{"456"}, ImageURLs: []string{"https://pbs.twimg.com/media/Synthetic456.jpg"},
+			Views: views(1500), Likes: 30, Replies: 3, Reposts: 2, Quotes: 1, Bookmarks: 5},
+		Parents: []domain.Post{{ID: "100", URL: "https://x.com/author/status/100", Author: author, Text: "Part one of the synthetic thread",
+			CreatedAt: "Fri Dec 18 07:46:40 +0000 2026", MediaIDs: []string{}, ImageURLs: []string{}, Views: views(800), Likes: 10, Replies: 2, Reposts: 1, Bookmarks: 1}},
+		Replies: []domain.Post{
+			{ID: "124", URL: "https://x.com/reader/status/124", Author: domain.Profile{ID: "9", Handle: "reader", Name: "Example Reader", URL: "https://x.com/reader", Followers: 5},
+				Text: "@author Nice", CreatedAt: "Fri Dec 18 07:48:40 +0000 2026", ReplyTo: "123", MediaIDs: []string{"457"}, ImageURLs: []string{"https://pbs.twimg.com/media/Synthetic457.jpg"},
+				Views: views(90), Likes: 4, Replies: 1},
+			{ID: "126", URL: "https://x.com/author/status/126", Author: author, Text: "Part three: details at https://example.org/notes",
+				CreatedAt: "Fri Dec 18 07:50:40 +0000 2026", ReplyTo: "123", MediaIDs: []string{}, ImageURLs: []string{}, Views: views(300), Likes: 7, Reposts: 1},
+		},
+		ParentsComplete: true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		gotJSON, _ := json.MarshalIndent(got, "", "  ")
+		wantJSON, _ := json.MarshalIndent(want, "", "  ")
+		t.Fatalf("conversation =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
 }
