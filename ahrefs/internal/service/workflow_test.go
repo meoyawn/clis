@@ -295,6 +295,7 @@ func TestRejectedResponsesStopWithoutRetry(t *testing.T) {
 		{"rate limited", 429, "SYNTHETIC_SECRET"},
 		{"login page", 200, "<html>SYNTHETIC_SECRET</html>"},
 		{"API error", 200, `["Error",["NotAuthenticated","SYNTHETIC_SECRET"]]`},
+		{"row limit", 200, `["Error","SeRowsPerReportLimitReached"]`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			httpClient := &http.Client{}

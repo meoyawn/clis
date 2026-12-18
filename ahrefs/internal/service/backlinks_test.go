@@ -60,8 +60,8 @@ func serveSites(t *testing.T, sites map[string]siteFixture, requests *[]string) 
 			}
 			rows = site.examples
 		}
-		if len(input.Params.Shape) != 6 {
-			t.Errorf("shape has %d fields", len(input.Params.Shape))
+		if want := map[string]int{"/v4/seRefdomains": 6, "/v4/seBacklinks": 7}[r.URL.Path]; len(input.Params.Shape) != want {
+			t.Errorf("%s shape has %d fields", r.URL.Path, len(input.Params.Shape))
 		}
 		end := min(input.Params.Offset+input.Params.Size, len(rows))
 		page := rows[min(input.Params.Offset, end):end]
@@ -112,9 +112,9 @@ func TestReferringDomainsJoinExamplesAcrossPages(t *testing.T) {
 			{"c.test", nil, nil, "2", "2", nil},
 		},
 		examples: [][]any{
-			{"a.test", "https://a.test/best-hosts", "Best hosts", "Example", true, "2024-01-02T00:00:00Z"},
-			{"b.test", "https://b.test/forum", nil, "", false, nil},
-			{"c.test", "https://c.test/", "", "x", true, nil},
+			{"a.test", "https://a.test/best-hosts", "Best hosts", "Example", true, "2024-01-02T00:00:00Z", "https://example.test/"},
+			{"b.test", "https://b.test/forum", nil, "", false, nil, "https://example.test/i/abc"},
+			{"c.test", "https://c.test/", "", "x", true, nil, "https://example.test/pricing/"},
 		},
 	}}
 	var requests []string
@@ -127,7 +127,7 @@ func TestReferringDomainsJoinExamplesAcrossPages(t *testing.T) {
 		t.Fatalf("result = %+v; requests %v", result, requests)
 	}
 	b := result.Rows[1]
-	if b.Domain != "b.test" || *b.DofollowLinks != 0 || *b.Traffic != 0 || b.Example == nil || b.Example.Title != "" || b.Example.Dofollow || b.Example.URL != "https://b.test/forum" {
+	if b.Domain != "b.test" || *b.DofollowLinks != 0 || *b.Traffic != 0 || b.Example == nil || b.Example.Title != "" || b.Example.Dofollow || b.Example.URL != "https://b.test/forum" || b.Example.Target != "https://example.test/i/abc" {
 		t.Fatalf("row b = %+v %+v", b, b.Example)
 	}
 	if c := result.Rows[2]; c.DomainRating != nil || c.FirstSeen != nil || c.Example == nil || !c.Example.Dofollow {
@@ -146,7 +146,9 @@ func TestReferringDomainsJoinExamplesAcrossPages(t *testing.T) {
 
 func TestLinkIntersectListsCompetitorDomainsMissingFromTarget(t *testing.T) {
 	row := func(domain string, dr float64) []any { return []any{domain, dr, "10", "1", "1", nil} }
-	example := func(domain string) []any { return []any{domain, "https://" + domain + "/list", "List", "", true, nil} }
+	example := func(domain string) []any {
+		return []any{domain, "https://" + domain + "/list", "List", "", true, nil, "https://rival.test/"}
+	}
 	sites := map[string]siteFixture{
 		"target.test": {refdomains: [][]any{row("shared.test", 70)}, examples: [][]any{example("shared.test")}},
 		"one.test": {
@@ -192,5 +194,43 @@ func TestLinkIntersectStopsAtUnverifiedCompetitor(t *testing.T) {
 	}
 	if len(requests) != 2 {
 		t.Fatalf("requests after refusal: %v", requests)
+	}
+}
+
+func TestBacklinksPageThroughEveryLinkWithItsTarget(t *testing.T) {
+	links := [][]any{
+		{"https://a.test/post", "Post", "a.test", 70.0, "https://example.test/i/abc", "Example", true, "2024-01-02T00:00:00Z"},
+		{"https://b.test/", nil, "b.test", nil, "https://example.test/", "", false, nil},
+		{"https://c.test/rss", "", "c.test", 5.0, "https://feeds.example.test/rss/abc/audio.rss", "feed", false, nil},
+	}
+	httpClient := &http.Client{}
+	var offsets []int
+	routeTo(t, httpClient, func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Aggregation string `json:"aggregation"`
+			Params      struct {
+				Size   int `json:"size"`
+				Offset int `json:"offset"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("input")), &input); err != nil || r.URL.Path != "/v4/seBacklinks" || input.Aggregation != "AllLinks" {
+			t.Errorf("unexpected request %s %+v %v", r.URL.Path, input, err)
+		}
+		offsets = append(offsets, input.Params.Offset)
+		end := min(input.Params.Offset+input.Params.Size, len(links))
+		_ = json.NewEncoder(w).Encode([]any{"Ok", map[string]any{"data": map[string]any{"count": end - input.Params.Offset, "rows": links[input.Params.Offset:end], "stats": map[string]any{"total": "3", "partial": false}}}})
+	})
+	result, err := NewClient(httpClient).Backlinks(t.Context(), BacklinkOptions{Domain: "example.test", Limit: 2, All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 3 || len(result.Rows) != 3 || result.NextOffset != nil || fmt.Sprint(offsets) != "[0 2]" {
+		t.Fatalf("result = %+v; offsets %v", result, offsets)
+	}
+	if b := result.Rows[1]; b.Target != "https://example.test/" || b.Title != "" || b.DomainRating != nil || b.Dofollow {
+		t.Fatalf("row = %+v", b)
+	}
+	if c := result.Rows[2]; c.Target != "https://feeds.example.test/rss/abc/audio.rss" || *c.DomainRating != 5 {
+		t.Fatalf("row = %+v", c)
 	}
 }

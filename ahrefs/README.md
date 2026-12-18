@@ -11,6 +11,7 @@ go run ./ahrefs access
 go run ./ahrefs organic-keywords example.com --country us --limit 100
 go run ./ahrefs overview example.com
 go run ./ahrefs referring-domains example.com --limit 1000 --all
+go run ./ahrefs backlinks example.com --limit 1000 --all
 go run ./ahrefs link-intersect --target example.com --competitor a.com,b.com
 go run ./ahrefs projects
 go run ./ahrefs crawls PROJECT_ID
@@ -22,7 +23,8 @@ go run ./ahrefs pages PROJECT_ID --crawl CRAWL_TIMESTAMP --issue ISSUE_ID --all
 Site Explorer commands read a bare domain with all subdomains. `overview` uses
 `seGetDomainRating`, `seBacklinksStats` and `seGetMetrics`; `referring-domains`
 uses `seRefdomains` and joins Backlinks' one-link-per-domain view
-(`seBacklinks`) for an example link per domain. `link-intersect` is computed
+(`seBacklinks`) for an example link per domain; `backlinks` reads every live link with its target
+URL from the same `seBacklinks` "All links" view. `link-intersect` is computed
 from those referring domains (the target's in full, each competitor's top
 `--limit` by DR), not from the paid Competitive Analysis report. On a free
 (Webmaster Tools) plan only verified domains are readable; others stop with

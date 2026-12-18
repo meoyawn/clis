@@ -9,6 +9,7 @@ Workflow:
   ahrefs organic-keywords DOMAIN [--country us] [--limit 50] [--offset 0]
   ahrefs overview DOMAIN
   ahrefs referring-domains DOMAIN [--limit 100] [--offset 0] [--all]
+  ahrefs backlinks DOMAIN [--limit 100] [--offset 0] [--all]
   ahrefs link-intersect --target DOMAIN --competitor DOMAIN... [--limit 1000]
   ahrefs projects
   ahrefs crawls PROJECT
@@ -34,16 +35,20 @@ traffic and organic keywords. referring-domains lists linking root domains by
 DR, then their search traffic: links and dofollow_links count that domain's live
 links, first_seen is when Ahrefs first saw it link. example is the one link
 Ahrefs picks for that domain in Backlinks "one link per domain" (url, title,
-anchor, its own dofollow and first_seen), read over the same window and joined
+target URL on DOMAIN, anchor, its own dofollow and first_seen), read over the same window and joined
 by domain; it is null when that domain fell outside the window. --limit is
 rows per request (1–1000); --all reads every remaining page.
+backlinks lists every live link ("All links" grouping), highest-DR linking
+domains first: the linking page's url and title, its root domain and DR, the
+target URL on DOMAIN, anchor, dofollow and first_seen. Same paging flags.
 link-intersect reads all of the target's referring domains and each
 competitor's top --limit by DR, and lists domains linking to at least one
 competitor but not the target (target and competitors themselves excluded),
 most competitors first, then DR, each with the competitor's example link.
 Competitors are given by repeating --competitor or separating with commas
 (1–10). read below referring_domains means a competitor was only partly read.
-A free plan reads only verified domains: other domains stop with "domain is
+A free plan caps each report at its first 1,000 rows (stops with "rows-per-
+report limit"); it reads only verified domains: other domains stop with "domain is
 not verified". link-intersect is built from referring domains, not Ahrefs'
 paid Competitive Analysis report.
 Use issue for Ahrefs' explanation, suggested fix, filter ID and page columns.

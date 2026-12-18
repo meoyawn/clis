@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	}
 	command := args[0]
 	switch command {
-	case "projects", "crawls", "issues", "issue", "pages", "auth", "access", "organic-keywords", "overview", "referring-domains", "link-intersect":
+	case "projects", "crawls", "issues", "issue", "pages", "auth", "access", "organic-keywords", "overview", "referring-domains", "backlinks", "link-intersect":
 	default:
 		return fmt.Errorf("unknown command %q; use --help", command)
 	}
@@ -44,7 +44,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		fs.IntVar(&limit, "limit", 50, "rows per request")
 		fs.IntVar(&offset, "offset", 0, "zero-based row offset")
 	}
-	if command == "referring-domains" {
+	if command == "referring-domains" || command == "backlinks" {
 		fs.IntVar(&limit, "limit", 100, "rows per request")
 		fs.IntVar(&offset, "offset", 0, "zero-based row offset")
 		fs.BoolVar(&all, "all", false, "fetch every remaining page")
@@ -174,7 +174,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		if err := service.ValidateDomain(fs.Arg(0)); err != nil {
 			return err
 		}
-	case "referring-domains":
+	case "referring-domains", "backlinks":
 		if err := referringOptions.Validate(); err != nil {
 			return err
 		}
@@ -240,6 +240,8 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		result, err = client.Overview(ctx, fs.Arg(0))
 	case "referring-domains":
 		result, err = client.ReferringDomains(ctx, referringOptions)
+	case "backlinks":
+		result, err = client.Backlinks(ctx, service.BacklinkOptions{Domain: fs.Arg(0), Limit: limit, Offset: offset, All: all})
 	case "link-intersect":
 		result, err = client.LinkIntersect(ctx, intersectOptions)
 	case "projects":

@@ -22,6 +22,7 @@ const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 const clientVersion = "release-20261218-bk80360-f93f8f80f2c2f"
 
 var diagnosticPattern = regexp.MustCompile(`^[A-Za-z0-9_.:/ -]{1,128}$`)
+var errorCodePattern = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]{1,63}$`)
 
 type Client struct {
 	http *http.Client
@@ -107,7 +108,10 @@ func (c *Client) read(req *http.Request, endpoint string, output any) error {
 				if len(parts) == 2 && json.Unmarshal(parts[1], &code) == nil && code == "SeDomainIsNotVerified" {
 					return fmt.Errorf("request to Ahrefs %s: domain is not verified; this account requires domain ownership or a plan with competitor access", endpoint)
 				}
-				return fmt.Errorf("request to Ahrefs %s returned an API error or unsupported result; check the signed-in Ardia session", endpoint)
+				if len(parts) == 2 && json.Unmarshal(parts[1], &code) == nil && code == "SeRowsPerReportLimitReached" {
+					return fmt.Errorf("request to Ahrefs %s: the plan's rows-per-report limit is reached; read fewer rows or from a smaller offset", endpoint)
+				}
+				return fmt.Errorf("request to Ahrefs %s returned an API error%s or unsupported result; check the signed-in Ardia session", endpoint, errorCode(parts))
 			}
 			b = parts[1]
 		}
@@ -119,4 +123,23 @@ func (c *Client) read(req *http.Request, endpoint string, output any) error {
 		return fmt.Errorf("decode Ahrefs %s response: %w", endpoint, err)
 	}
 	return nil
+}
+
+// Names the error variant of an ["Error", "Code"] or ["Error", ["Code", ...]]
+// result when it is a plain identifier; other content is never echoed.
+func errorCode(parts []json.RawMessage) string {
+	if len(parts) != 2 {
+		return ""
+	}
+	var code string
+	if json.Unmarshal(parts[1], &code) != nil {
+		var nested []json.RawMessage
+		if json.Unmarshal(parts[1], &nested) != nil || len(nested) == 0 || json.Unmarshal(nested[0], &code) != nil {
+			return ""
+		}
+	}
+	if !errorCodePattern.MatchString(code) {
+		return ""
+	}
+	return " (" + code + ")"
 }

@@ -132,6 +132,7 @@ func (o ReferringDomainOptions) Validate() error {
 type ExampleLink struct {
 	URL       string  `json:"url"`
 	Title     string  `json:"title"`
+	Target    string  `json:"target"`
 	Anchor    string  `json:"anchor"`
 	Dofollow  bool    `json:"dofollow"`
 	FirstSeen *string `json:"first_seen"`
@@ -212,6 +213,8 @@ func direct(path ...string) []any {
 	return []any{"Direct", map[string]any{"field": append([]string{"Backlink", "source"}, path...), "modifier": nil}}
 }
 
+var targetURL = []any{"Direct", map[string]any{"field": []string{"Backlink", "target", "url", "URL"}, "modifier": nil}}
+
 func shapeOf(fields ...[]any) []any {
 	shape := make([]any, 0, len(fields))
 	for _, f := range fields {
@@ -289,6 +292,7 @@ func (c *Client) examplePage(ctx context.Context, domain string, size, offset in
 		direct("link", "link info", "anchor"),
 		direct("link", "link info", "is dofollow"),
 		direct("link", "link crawl", "first seen"),
+		targetURL,
 	)
 	orderBy := []any{
 		[]any{"Desc", direct("domain", "DR")},
@@ -309,13 +313,13 @@ func (c *Client) examplePage(ctx context.Context, domain string, size, offset in
 		return err
 	}
 	for _, cells := range raw.Data.Rows {
-		if len(cells) != 6 {
-			return fmt.Errorf("backlink row from Ahrefs has %d cells; expected 6", len(cells))
+		if len(cells) != 7 {
+			return fmt.Errorf("backlink row from Ahrefs has %d cells; expected 7", len(cells))
 		}
 		var root string
 		link := &ExampleLink{}
-		if json.Unmarshal(cells[0], &root) != nil || json.Unmarshal(cells[1], &link.URL) != nil || root == "" || link.URL == "" {
-			return fmt.Errorf("backlink row from Ahrefs has no domain or URL")
+		if json.Unmarshal(cells[0], &root) != nil || json.Unmarshal(cells[1], &link.URL) != nil || json.Unmarshal(cells[6], &link.Target) != nil || root == "" || link.URL == "" || link.Target == "" {
+			return fmt.Errorf("backlink row from Ahrefs has no domain, URL or target")
 		}
 		for i, out := range []*string{&link.Title, &link.Anchor} {
 			value, err := optionalString(cells[2+i])
@@ -494,4 +498,122 @@ func optionalString(raw json.RawMessage) (*string, error) {
 		return nil, fmt.Errorf("invalid text from Ahrefs")
 	}
 	return &text, nil
+}
+
+type BacklinkOptions struct {
+	Domain string
+	Limit  int
+	Offset int
+	All    bool
+}
+
+func (o BacklinkOptions) Validate() error {
+	return ReferringDomainOptions{Domain: o.Domain, Limit: o.Limit, Offset: o.Offset}.Validate()
+}
+
+type Backlink struct {
+	URL          string   `json:"url"`
+	Title        string   `json:"title"`
+	Domain       string   `json:"domain"`
+	DomainRating *float64 `json:"domain_rating"`
+	Target       string   `json:"target"`
+	Anchor       string   `json:"anchor"`
+	Dofollow     bool     `json:"dofollow"`
+	FirstSeen    *string  `json:"first_seen"`
+}
+
+type BacklinksResult struct {
+	Total      int64      `json:"total"`
+	Offset     int        `json:"offset"`
+	NextOffset *int       `json:"next_offset,omitempty"`
+	Rows       []Backlink `json:"rows"`
+}
+
+// Every live backlink ("All links" grouping), highest-DR linking domains first.
+func (c *Client) Backlinks(ctx context.Context, o BacklinkOptions) (*BacklinksResult, error) {
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	shape := shapeOf(
+		direct("page", "url", "URL"),
+		direct("page", "page", "title"),
+		direct("domain name", "root name"),
+		direct("domain", "DR"),
+		targetURL,
+		direct("link", "link info", "anchor"),
+		direct("link", "link info", "is dofollow"),
+		direct("link", "link crawl", "first seen"),
+	)
+	orderBy := []any{
+		[]any{"Desc", direct("domain", "DR")},
+		[]any{"Desc", direct("page", "search", "traffic")},
+	}
+	result := &BacklinksResult{Offset: o.Offset, Rows: []Backlink{}}
+	next := o.Offset
+	for {
+		input := map[string]any{
+			"aggregation":       "AllLinks",
+			"se_params":         seParams(o.Domain),
+			"params":            map[string]any{"size": o.Limit, "offset": next, "order_by": orderBy, "shape": shape},
+			"best_links_filter": "showAll",
+		}
+		var raw struct {
+			Data struct {
+				Rows  [][]json.RawMessage `json:"rows"`
+				Stats struct {
+					Total json.RawMessage `json:"total"`
+				} `json:"stats"`
+			} `json:"data"`
+		}
+		if err := c.get(ctx, "seBacklinks", input, &raw); err != nil {
+			return nil, err
+		}
+		total, err := optionalInt(raw.Data.Stats.Total)
+		if err != nil || total == nil {
+			return nil, fmt.Errorf("backlinks from Ahrefs have no total")
+		}
+		result.Total = *total
+		for _, cells := range raw.Data.Rows {
+			if len(cells) != 8 {
+				return nil, fmt.Errorf("backlink row from Ahrefs has %d cells; expected 8", len(cells))
+			}
+			var link Backlink
+			if json.Unmarshal(cells[0], &link.URL) != nil || json.Unmarshal(cells[2], &link.Domain) != nil || json.Unmarshal(cells[4], &link.Target) != nil || link.URL == "" || link.Target == "" {
+				return nil, fmt.Errorf("backlink row from Ahrefs has no source or target URL")
+			}
+			for _, field := range []struct {
+				raw json.RawMessage
+				out *string
+			}{{cells[1], &link.Title}, {cells[5], &link.Anchor}} {
+				value, err := optionalString(field.raw)
+				if err != nil {
+					return nil, err
+				}
+				if value != nil {
+					*field.out = *value
+				}
+			}
+			if link.DomainRating, err = optionalFloat(cells[3]); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(cells[6], &link.Dofollow); err != nil {
+				return nil, fmt.Errorf("backlink row from Ahrefs has an invalid dofollow flag")
+			}
+			if link.FirstSeen, err = optionalString(cells[7]); err != nil {
+				return nil, err
+			}
+			result.Rows = append(result.Rows, link)
+		}
+		next += len(raw.Data.Rows)
+		if int64(next) >= *total {
+			return result, nil
+		}
+		if len(raw.Data.Rows) == 0 {
+			return nil, fmt.Errorf("backlinks pagination from Ahrefs returned an empty page before total %d", *total)
+		}
+		if !o.All {
+			result.NextOffset = &next
+			return result, nil
+		}
+	}
 }
