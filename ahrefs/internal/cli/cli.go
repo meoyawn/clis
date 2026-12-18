@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	}
 	command := args[0]
 	switch command {
-	case "projects", "crawls", "issues", "issue", "pages", "auth", "access", "organic-keywords":
+	case "projects", "crawls", "issues", "issue", "pages", "auth", "access", "organic-keywords", "overview", "referring-domains", "link-intersect":
 	default:
 		return fmt.Errorf("unknown command %q; use --help", command)
 	}
@@ -43,6 +43,18 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		fs.StringVar(&country, "country", "us", "country database code")
 		fs.IntVar(&limit, "limit", 50, "rows per request")
 		fs.IntVar(&offset, "offset", 0, "zero-based row offset")
+	}
+	if command == "referring-domains" {
+		fs.IntVar(&limit, "limit", 100, "rows per request")
+		fs.IntVar(&offset, "offset", 0, "zero-based row offset")
+		fs.BoolVar(&all, "all", false, "fetch every remaining page")
+	}
+	var target string
+	var competitors domainList
+	if command == "link-intersect" {
+		fs.StringVar(&target, "target", "", "domain whose missing links are listed")
+		fs.Var(&competitors, "competitor", "competitor domain; repeat or separate with commas")
+		fs.IntVar(&limit, "limit", 1000, "referring domains read per competitor")
 	}
 	if command == "issues" || command == "pages" {
 		fs.StringVar(&crawl, "crawl", "", "completed crawl timestamp")
@@ -71,7 +83,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return fmt.Errorf("invalid timeout %s; expected a positive duration", *timeout)
 	}
 	want := 1
-	if command == "projects" || command == "access" {
+	if command == "projects" || command == "access" || command == "link-intersect" {
 		want = 0
 	} else if command == "issue" {
 		want = 2
@@ -89,7 +101,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	}
 	var q domain.Query
 	var err error
-	if command != "projects" && command != "auth" && command != "access" && command != "organic-keywords" {
+	if auditCommand(command) {
 		q, err = domain.ParseTarget(fs.Arg(0))
 		if err != nil {
 			return err
@@ -139,7 +151,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		}
 		q.IssueID = fs.Arg(1)
 	}
-	if command != "projects" && command != "auth" && command != "access" && command != "organic-keywords" {
+	if auditCommand(command) {
 		if err := q.Validate(); err != nil {
 			return err
 		}
@@ -154,6 +166,22 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			return err
 		}
 		issueOptions.Level = &parsed
+	}
+	referringOptions := service.ReferringDomainOptions{Domain: fs.Arg(0), Limit: limit, Offset: offset, All: all}
+	intersectOptions := service.LinkIntersectOptions{Target: target, Competitors: competitors, Limit: limit}
+	switch command {
+	case "overview":
+		if err := service.ValidateDomain(fs.Arg(0)); err != nil {
+			return err
+		}
+	case "referring-domains":
+		if err := referringOptions.Validate(); err != nil {
+			return err
+		}
+	case "link-intersect":
+		if err := intersectOptions.Validate(); err != nil {
+			return err
+		}
 	}
 	var pageOptions service.PageOptions
 	keywordOptions := service.KeywordOptions{Domain: fs.Arg(0), Country: country, Limit: limit, Offset: offset}
@@ -208,6 +236,12 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		result, err = client.RestrictedAccess(ctx)
 	case "organic-keywords":
 		result, err = client.OrganicKeywords(ctx, keywordOptions)
+	case "overview":
+		result, err = client.Overview(ctx, fs.Arg(0))
+	case "referring-domains":
+		result, err = client.ReferringDomains(ctx, referringOptions)
+	case "link-intersect":
+		result, err = client.LinkIntersect(ctx, intersectOptions)
 	case "projects":
 		result, err = client.Projects(ctx)
 	case "crawls":
@@ -223,6 +257,28 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return err
 	}
 	return writeJSON(stdout, result)
+}
+
+// Site Audit commands take a project ID or an Ahrefs URL as their target.
+func auditCommand(command string) bool {
+	switch command {
+	case "crawls", "issues", "issue", "pages":
+		return true
+	}
+	return false
+}
+
+type domainList []string
+
+func (l *domainList) String() string { return strings.Join(*l, ",") }
+
+func (l *domainList) Set(value string) error {
+	for part := range strings.SplitSeq(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			*l = append(*l, part)
+		}
+	}
+	return nil
 }
 
 func writeJSON(stdout io.Writer, result any) error {

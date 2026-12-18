@@ -51,6 +51,11 @@ func TestInvalidViewsFailBeforeReadingSession(t *testing.T) {
 		{[]string{"pages", "123", "--limit", "0"}, "invalid limit"},
 		{[]string{"pages", "123", "--compare-with", "latest"}, "compare-with"},
 		{[]string{"auth", "status", "--browser-profile", "Another profile"}, "apply to auth import"},
+		{[]string{"overview", "https://example.test/"}, "invalid domain"},
+		{[]string{"referring-domains", "example.test", "--limit", "1001"}, "invalid limit"},
+		{[]string{"link-intersect", "--target", "example.test"}, "1–10 competitors"},
+		{[]string{"link-intersect", "--target", "example.test", "--competitor", "rival.test,example.test"}, "duplicate site"},
+		{[]string{"link-intersect", "example.test", "--competitor", "rival.test"}, "expects 0 positional"},
 	} {
 		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

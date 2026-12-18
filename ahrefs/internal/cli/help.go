@@ -1,12 +1,15 @@
 package cli
 
-const help = `ahrefs — Site Audit through your signed-in Ardia account; JSON output
+const help = `ahrefs — Site Audit and Site Explorer through your signed-in Ardia account; JSON output
 
 Workflow:
   ahrefs auth import [--browser-profile Default]
   ahrefs auth status
   ahrefs access
   ahrefs organic-keywords DOMAIN [--country us] [--limit 50] [--offset 0]
+  ahrefs overview DOMAIN
+  ahrefs referring-domains DOMAIN [--limit 100] [--offset 0] [--all]
+  ahrefs link-intersect --target DOMAIN --competitor DOMAIN... [--limit 1000]
   ahrefs projects
   ahrefs crawls PROJECT
   ahrefs issues PROJECT_OR_URL [--crawl STAMP] [--level LEVEL] [--search TEXT]
@@ -24,6 +27,25 @@ difficulty is KD (0–100), cpc is US cents, traffic_ml is estimated traffic to 
 target (not Traffic Potential). best_position_kind distinguishes organic from
 AI overview appearances. last_update is the keyword's SERP data date. Null stays
 null and explicit zero stays zero. Keywords Explorer metrics are not provided.
+Site Explorer commands read a bare domain with its subdomains, http and https,
+live links only. overview gives Domain Rating (0–100), Ahrefs Rank, live and
+all-time referring domains and backlinks, and estimated monthly organic
+traffic and organic keywords. referring-domains lists linking root domains by
+DR, then their search traffic: links and dofollow_links count that domain's live
+links, first_seen is when Ahrefs first saw it link. example is the one link
+Ahrefs picks for that domain in Backlinks "one link per domain" (url, title,
+anchor, its own dofollow and first_seen), read over the same window and joined
+by domain; it is null when that domain fell outside the window. --limit is
+rows per request (1–1000); --all reads every remaining page.
+link-intersect reads all of the target's referring domains and each
+competitor's top --limit by DR, and lists domains linking to at least one
+competitor but not the target (target and competitors themselves excluded),
+most competitors first, then DR, each with the competitor's example link.
+Competitors are given by repeating --competitor or separating with commas
+(1–10). read below referring_domains means a competitor was only partly read.
+A free plan reads only verified domains: other domains stop with "domain is
+not verified". link-intersect is built from referring domains, not Ahrefs'
+paid Competitive Analysis report.
 Use issue for Ahrefs' explanation, suggested fix, filter ID and page columns.
 Pass an issue ID to pages to use that issue's exact filter and default columns.
 issues accepts the All issues URL. pages accepts a complete Data Explorer URL,

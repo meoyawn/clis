@@ -14,6 +14,13 @@ import (
 
 const maxResponseBytes = 32 << 20
 
+// Ahrefs binds BSSESSID to the browser's User-Agent and rejects the session
+// (HTTP 401) from another one. Keep this in step with Ardia's Chrome version.
+const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+
+// The web client's release; Ahrefs varies responses on it.
+const clientVersion = "release-20261218-bk80360-f93f8f80f2c2f"
+
 var diagnosticPattern = regexp.MustCompile(`^[A-Za-z0-9_.:/ -]{1,128}$`)
 
 type Client struct {
@@ -24,6 +31,10 @@ func NewClient(client *http.Client) *Client { return &Client{http: client} }
 
 // All endpoints used here are the web application's read-only POST queries.
 func (c *Client) call(ctx context.Context, endpoint string, input, output any) error {
+	return c.post(ctx, endpoint, "/site-audit", input, output)
+}
+
+func (c *Client) post(ctx context.Context, endpoint, referer string, input, output any) error {
 	body, err := json.Marshal(input)
 	if err != nil {
 		return fmt.Errorf("encode %s request: %w", endpoint, err)
@@ -35,8 +46,8 @@ func (c *Client) call(ctx context.Context, endpoint string, input, output any) e
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", Origin)
-	req.Header.Set("Referer", Origin+"/site-audit")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36")
+	req.Header.Set("Referer", Origin+referer)
+	req.Header.Set("User-Agent", userAgent)
 	return c.read(req, endpoint, output)
 }
 
@@ -52,12 +63,12 @@ func (c *Client) get(ctx context.Context, endpoint string, input, output any) er
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Referer", Origin+"/site-explorer")
 	req.Header.Set("Origin", Origin)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36")
+	req.Header.Set("User-Agent", userAgent)
 	return c.read(req, endpoint, output)
 }
 
 func (c *Client) read(req *http.Request, endpoint string, output any) error {
-	req.Header.Set("X-Client-Version", "release-20261110-bk61949-4852b32f51f04")
+	req.Header.Set("X-Client-Version", clientVersion)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("request to Ahrefs %s failed: %w", endpoint, err)
