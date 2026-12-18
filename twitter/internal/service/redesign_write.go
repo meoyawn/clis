@@ -15,9 +15,9 @@ import (
 
 var redesignedEntry = regexp.MustCompile(`https://abs\.twimg\.com/x-web/x-web/entry-client-[A-Za-z0-9_-]+\.js`)
 var staticModuleImport = regexp.MustCompile(`from["'](\./(?:assets/)?[A-Za-z0-9_-]+\.js)["']`)
-var lazyModuleImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\)")
 var signerModuleImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\)\\.then\\(\\w+=>\\w+\\.default\\(\\)\\)")
 var createTweetMetadata = regexp.MustCompile("params:\\{id:`([A-Za-z0-9_-]+)`,metadata:\\{\\},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:\\{([^}]+)\\}")
+var routeLazyComponent = regexp.MustCompile(`lazyComponent:([A-Za-z_$][A-Za-z0-9_$]*)[,}]`)
 var relayVariableName = regexp.MustCompile(`(__relay_internal__pv__[A-Za-z0-9_]+):`)
 var authorItemsImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\),__vite__mapDeps\\(\\[[0-9,]*\\]\\)\\),`AuthorItems`")
 var deleteTweetMetadata = regexp.MustCompile("params:\\{id:`([A-Za-z0-9_-]+)`,metadata:\\{\\},name:`deleteTweetMutation`,operationKind:`mutation`,text:null\\}")
@@ -57,40 +57,95 @@ func (c *Client) publicModule(ctx context.Context, base, reference string) (stri
 	return target.String(), data, nil
 }
 
-func (c *Client) prepareRedesignedWrites(ctx context.Context) error {
+// redesignedRoutes loads the public entry graph and returns the route module.
+// Modules are cached, so signing and mutation discovery share these requests.
+func (c *Client) redesignedRoutes(ctx context.Context) (string, []byte, error) {
 	entry := redesignedEntry.FindString(c.bootstrapDocument)
 	if entry == "" {
-		return fmt.Errorf("the redesigned X bootstrap has no public entry module")
+		return "", nil, fmt.Errorf("the redesigned X bootstrap has no public entry module")
 	}
 	entryURL, source, err := c.publicModule(ctx, entry, "")
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	imports := staticModuleImport.FindAllSubmatch(source, -1)
 	if len(imports) == 0 || len(imports) > 20 {
-		return fmt.Errorf("the redesigned X entry has an unsupported module graph")
+		return "", nil, fmt.Errorf("the redesigned X entry has an unsupported module graph")
 	}
 	var routesURL string
 	var routes []byte
 	for _, dependency := range imports {
 		moduleURL, module, err := c.publicModule(ctx, entryURL, string(dependency[1]))
 		if err != nil {
-			return err
+			return "", nil, err
 		}
 		if bytes.Contains(module, []byte("path:`/compose/post`")) {
 			routesURL, routes = moduleURL, module
 		}
 	}
 	if routesURL == "" || c.bearer == "" {
-		return fmt.Errorf("the redesigned X modules do not expose the composer and public client authorization")
+		return "", nil, fmt.Errorf("the redesigned X modules do not expose the route table and public client authorization")
 	}
-	composerStart := bytes.Index(routes, []byte("path:`/compose/post`"))
-	composerImport := lazyModuleImport.FindSubmatch(routes[composerStart:])
+	return routesURL, routes, nil
+}
+
+// prepareRedesignedSigning discovers only what every authenticated API request
+// needs: public client authorization and the transaction signer. Reads must
+// not depend on mutation metadata such as CreateTweet.
+func (c *Client) prepareRedesignedSigning(ctx context.Context) error {
+	routesURL, routes, err := c.redesignedRoutes(ctx)
+	if err != nil {
+		return err
+	}
 	signerImport := signerModuleImport.FindSubmatch(routes)
-	if composerImport == nil || signerImport == nil {
-		return fmt.Errorf("the redesigned X modules do not expose the composer and signing imports")
+	if signerImport == nil {
+		return fmt.Errorf("the redesigned X modules do not expose the signing import")
 	}
-	composerURL, composer, err := c.publicModule(ctx, routesURL, string(composerImport[1]))
+	_, signer, err := c.publicModule(ctx, routesURL, string(signerImport[1]))
+	if err != nil {
+		return err
+	}
+	generator, err := transaction.New(c.bootstrapDocument, string(signer))
+	if err != nil {
+		return fmt.Errorf("prepare redesigned X per-request signing metadata: %w", err)
+	}
+	c.transaction = generator
+	return nil
+}
+
+// composerImport finds the module behind the /compose/post route: the route
+// names a lazy loader function, defined elsewhere, that imports the composer.
+func composerImport(routes []byte) []byte {
+	marker := []byte("path:`/compose/post`")
+	start := bytes.Index(routes, marker)
+	if start < 0 {
+		return nil
+	}
+	options := routes[start+len(marker):]
+	if next := bytes.Index(options, []byte("path:`")); next >= 0 {
+		options = options[:next]
+	}
+	loader := routeLazyComponent.FindSubmatch(options)
+	if loader == nil {
+		return nil
+	}
+	definition := regexp.MustCompile("function " + regexp.QuoteMeta(string(loader[1])) + "\\(\\)\\{return [^;]*?import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\)")
+	if match := definition.FindSubmatch(routes); match != nil {
+		return match[1]
+	}
+	return nil
+}
+
+func (c *Client) prepareRedesignedCreate(ctx context.Context) error {
+	routesURL, routes, err := c.redesignedRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	reference := composerImport(routes)
+	if reference == nil {
+		return fmt.Errorf("the redesigned X modules do not expose the composer import")
+	}
+	composerURL, composer, err := c.publicModule(ctx, routesURL, string(reference))
 	if err != nil {
 		return err
 	}
@@ -108,15 +163,7 @@ func (c *Client) prepareRedesignedWrites(ctx context.Context) error {
 	if metadata == nil {
 		return fmt.Errorf("the redesigned X composer has no CreateTweet mutation metadata")
 	}
-	_, signer, err := c.publicModule(ctx, routesURL, string(signerImport[1]))
-	if err != nil {
-		return err
-	}
-	generator, err := transaction.New(c.bootstrapDocument, string(signer))
-	if err != nil {
-		return fmt.Errorf("prepare redesigned X per-request signing metadata: %w", err)
-	}
-	c.operations = map[string]string{domain.CreateOperation().String(): string(metadata[1])}
+	c.operations[domain.CreateOperation().String()] = string(metadata[1])
 	c.relayVariables = map[string]bool{}
 	// Optional response fragments stay disabled; publication is verified with
 	// a separate read of the exact post, including its text, image, and parent.
@@ -124,12 +171,11 @@ func (c *Client) prepareRedesignedWrites(ctx context.Context) error {
 		name := string(variable[1])
 		c.relayVariables[name] = strings.Contains(name, "appviewerisloggedin")
 	}
-	c.transaction = generator
 	return nil
 }
 
 func (c *Client) PrepareDeletionMetadata(ctx context.Context) error {
-	if err := c.PrepareWriteMetadata(ctx); err != nil {
+	if err := c.PrepareSigning(ctx); err != nil {
 		return err
 	}
 	if !c.redesigned {

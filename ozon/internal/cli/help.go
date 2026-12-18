@@ -96,7 +96,7 @@ Examples:
 Sign in to Ozon in the browser first. Import makes no HTTP requests.
 
 Examples:
-  go run . auth import --browser chrome
+  go run . auth import --browser ardia
   go run . auth import --browser chrome --browser-profile 'Profile 1'`
 	case "auth status":
 		syntax = "auth status [options]"

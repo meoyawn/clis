@@ -1,6 +1,6 @@
 package cli
 
-const help = `ahrefs — Site Audit through your signed-in Chrome account; JSON output
+const help = `ahrefs — Site Audit through your signed-in Ardia account; JSON output
 
 Workflow:
   ahrefs auth import [--browser-profile Default]
@@ -64,8 +64,9 @@ traffic is the crawl's estimated monthly organic traffic, lengths are characters
 Only Simple fields in the Pages table are currently supported.
 
 auth import:
-  --browser-profile P   Chrome profile name or directory (default Default)
-  --cookies-file FILE   Explicit cookie JSON via SweetCookie instead of Chrome
+  --browser-profile P   Ardia profile directory name or absolute path
+                        (default Default); Ardia import is macOS-only
+  --cookies-file FILE   Explicit cookie JSON via SweetCookie instead of Ardia
                         Imports only; no network request
 
 Options (after any command):
@@ -74,11 +75,11 @@ Options (after any command):
   --json                Accepted; output is always JSON
   -h, --help            Show this help without accessing cookies or the network
 
-Sign in to app.ahrefs.com in the selected Chrome profile, then run auth import.
-Only import accesses Chrome/SweetCookie and may require OS Keychain access.
+Sign in to app.ahrefs.com in the selected Ardia profile, then run auth import.
+Only import accesses Ardia/SweetCookie and may require OS Keychain access.
 It saves Ahrefs session/protection cookies in the OS config directory under
 ahrefs/session.json with owner-only permissions. Workflow commands read this
-jar directly without Chrome or Keychain access. auth status reads the jar
+jar directly without Ardia or Keychain access. auth status reads the jar
 locally; session_available means a local unexpired session cookie exists,
 not that Ahrefs has validated it. Cookie values are never printed.
 Run auth import again after signing in or when saved cookies expire.

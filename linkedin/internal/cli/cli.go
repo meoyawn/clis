@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -221,8 +222,8 @@ func runAuth(ctx context.Context, args []string, store authStore, stdout, stderr
 		fs := flag.NewFlagSet("auth login", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		fs.Usage = func() { _ = writeHelp(stderr, []string{"auth", "login"}) }
-		browserName := fs.String("browser", "auto", "browser to import (auto, chrome, arc, firefox, safari, etc.)")
-		profile := fs.String("profile", "", "browser profile name, directory, or cookie database")
+		browserName := fs.String("browser", "auto", "browser to import (auto, ardia, chrome, arc, firefox, safari, etc.)")
+		profile := fs.String("profile", "", "browser profile name, directory, or cookie database (Ardia: profile directory, default Default)")
 		cookieFile := fs.String("cookies-file", "", "import cookie JSON instead of a browser")
 		positionals, err := parseFlags(fs, args[1:])
 		if errors.Is(err, flag.ErrHelp) {
@@ -324,10 +325,12 @@ func writeJSON(w io.Writer, value any) error {
 
 func selectBrowsers(name string) ([]sweetcookie.Browser, error) {
 	if name == "auto" {
-		return sweetcookie.DefaultBrowsers(), nil
+		// importSession reads each browser separately, so Ardia never shares a
+		// sweetcookie.Get call with the others.
+		return append([]sweetcookie.Browser{ardia.Browser}, sweetcookie.DefaultBrowsers()...), nil
 	}
 	for _, b := range []sweetcookie.Browser{
-		sweetcookie.BrowserChrome, sweetcookie.BrowserChromium, sweetcookie.BrowserEdge,
+		ardia.Browser, sweetcookie.BrowserChrome, sweetcookie.BrowserChromium, sweetcookie.BrowserEdge,
 		sweetcookie.BrowserBrave, sweetcookie.BrowserVivaldi, sweetcookie.BrowserOpera,
 		sweetcookie.BrowserArc, sweetcookie.BrowserHelium, sweetcookie.BrowserDia,
 		sweetcookie.BrowserComet, sweetcookie.BrowserAtlas, sweetcookie.BrowserWhale,
@@ -338,5 +341,5 @@ func selectBrowsers(name string) ([]sweetcookie.Browser, error) {
 			return []sweetcookie.Browser{b}, nil
 		}
 	}
-	return nil, fmt.Errorf("unsupported --browser %q; use auto, chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, or safari", name)
+	return nil, fmt.Errorf("unsupported --browser %q; use auto, ardia, chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, or safari", name)
 }

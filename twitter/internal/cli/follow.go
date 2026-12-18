@@ -69,7 +69,7 @@ func followCommand(ctx context.Context, args []string, dir string, out, errOut i
 	if state.Following || state.Requested {
 		return writeJSON(out, result)
 	}
-	if err := c.PrepareWriteMetadata(ctx); err != nil {
+	if err := c.PrepareSigning(ctx); err != nil {
 		return err
 	}
 	history := filepath.Join(dir, "follows", owner.ID)

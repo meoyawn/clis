@@ -346,7 +346,7 @@ func checkPageKazan(state []byte) error {
 		return fmt.Errorf("decode page location: %w", err)
 	}
 	if id := page.GeoList.Data.Selected.ID; id != 0 && id != 1283 {
-		return fmt.Errorf("catalog page belongs to city ID %d instead of Kazan (1283); import the Chrome session again", id)
+		return fmt.Errorf("catalog page belongs to city ID %d instead of Kazan (1283); import the Ardia session again", id)
 	}
 	return nil
 }

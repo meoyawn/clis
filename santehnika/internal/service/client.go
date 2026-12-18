@@ -23,7 +23,7 @@ type BlockedError struct {
 }
 
 func (e *BlockedError) Error() string {
-	return fmt.Sprintf("catalog protection rejected the request (HTTP %d); complete the check in Chrome, then run auth import and retry manually", e.Status)
+	return fmt.Sprintf("catalog protection rejected the request (HTTP %d); complete the check in Ardia, then run auth import and retry manually", e.Status)
 }
 
 type Client struct {
@@ -64,7 +64,7 @@ func NewClient(s Session) (*Client, error) {
 			return nil, fmt.Errorf("invalid saved page URL: %w", err)
 		}
 	}
-	// Reusing Chrome cookies also requires a compatible TLS/HTTP2 handshake.
+	// Reusing Ardia (Chromium) cookies also requires a compatible TLS/HTTP2 handshake.
 	// A User-Agent override alone still receives Servicepipe challenge HTML.
 	options := []tlsclient.HttpClientOption{
 		tlsclient.WithClientProfile(profiles.Chrome_152),
@@ -172,13 +172,13 @@ func (s Session) checkKazan() error {
 				continue
 			}
 			if name == "_lcid" && cookie.Value != "1283" {
-				return fmt.Errorf("city ID %q is not Kazan (1283); select Kazan in Chrome, then import that profile again", cookie.Value)
+				return fmt.Errorf("city ID %q is not Kazan (1283); select Kazan in Ardia, then import that profile again", cookie.Value)
 			}
 			found = true
 			break
 		}
 		if !found {
-			return fmt.Errorf("missing Kazan location cookie %q; select Kazan in Chrome, then import that profile again", name)
+			return fmt.Errorf("missing Kazan location cookie %q; select Kazan in Ardia, then import that profile again", name)
 		}
 	}
 	return nil

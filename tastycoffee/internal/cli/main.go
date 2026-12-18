@@ -20,7 +20,7 @@ import (
 const usage = `tastycoffee — Tasty Coffee account and orders; JSON output
 
 Usage:
-  tastycoffee auth import [--browser chrome] [--browser-profile Default]
+  tastycoffee auth import [--browser ardia] [--browser-profile Default]
   tastycoffee auth status [--check]
   tastycoffee account
   tastycoffee orders [--page N] [--limit N] [--current]
@@ -31,10 +31,11 @@ Options:
   --timeout 60s         Whole-command timeout
   --json                Accepted; output is always JSON
 
-auth import reads only auth.token for shop.tastycoffee.ru from Chrome using
-sweetcookie and the OS keychain. It saves the session outside the repository
-with mode 0600. --browser-profile accepts a Chrome profile name or path.
-Only explicit import reads Chrome. import/status normally make no HTTP calls.
+auth import reads only auth.token for shop.tastycoffee.ru from Ardia (macOS
+only) using sweetcookie and the OS keychain. It saves the session outside the
+repository with mode 0600. --browser-profile accepts an Ardia profile directory
+name or absolute path. Only explicit import reads Ardia. import/status normally
+make no HTTP calls.
 auth status --check makes one authenticated request and includes account_id
 on success; local session availability alone does not establish server validity.
 
@@ -79,8 +80,8 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 	var check, current bool
 	page, limit := 1, 10
 	if command == "auth" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile name or path")
-		fs.StringVar(&browser, "browser", "chrome", "Chrome only")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory name or absolute path")
+		fs.StringVar(&browser, "browser", "ardia", "Ardia only")
 		fs.BoolVar(&check, "check", false, "verify saved session with Tasty Coffee")
 	}
 	if command == "orders" {
@@ -101,8 +102,8 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 		if fs.NArg() != 1 || (fs.Arg(0) != "status" && fs.Arg(0) != "import") {
 			return fmt.Errorf("auth requires import or status")
 		}
-		if browser != "chrome" {
-			return fmt.Errorf("unsupported browser %q; use chrome", browser)
+		if browser != "ardia" {
+			return fmt.Errorf("unsupported browser %q; use ardia", browser)
 		}
 		if check && fs.Arg(0) != "status" {
 			return fmt.Errorf("--check requires auth status")
@@ -138,7 +139,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 		return writeJSON(stdout, status)
 	}
 	if !status.SessionAvailable {
-		return fmt.Errorf("saved session is missing or expired; sign in to %s in Chrome, then run auth import", service.Origin)
+		return fmt.Errorf("saved session is missing or expired; sign in to %s in Ardia, then run auth import", service.Origin)
 	}
 	httpClient := &http.Client{Timeout: *timeout, Transport: http.DefaultTransport.(*http.Transport).Clone()}
 	defer httpClient.CloseIdleConnections()

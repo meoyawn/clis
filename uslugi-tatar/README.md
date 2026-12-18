@@ -10,7 +10,7 @@ A Go CLI for submitting gas, electricity and water meter readings to
 - `accounts`: discover saved ЖКХ and gas accounts and suggest YAML routing.
 - `--dry-run`: validate the input and compare with the portal without submitting readings.
 
-Requires Go 1.27.2+ and an authenticated browser session for the portal.
+Requires Go 1.27.3+ and an authenticated browser session for the portal.
 
 ## Run
 
@@ -25,7 +25,7 @@ go run . --help
 Log in to the portal in your browser, then run:
 
 ```console
-go run . auth import --browser chrome
+go run . auth import --browser ardia
 go run . auth status
 ```
 
@@ -33,13 +33,17 @@ Import uses [SweetCookie](https://github.com/steipete/sweetcookie/) to read a
 snapshot of that browser's local cookie database and decrypt its cookies using
 the OS keychain where necessary. Only cookies matching the portal are imported;
 the browser database is not modified. No password or manual cookie export is
-needed. On macOS, access to Chrome Safe Storage may prompt via Keychain.
+needed. On macOS, access to the browser's Safe Storage item (for example Ardia
+Safe Storage or Chrome Safe Storage) may prompt via Keychain.
 
 Supported browser names: `chrome`, `chromium`, `edge`, `brave`, `vivaldi`, `opera`,
 `arc`, `helium`, `dia`, `comet`, `atlas`, `whale`, `firefox`, `zen`, `floorp`,
-`waterfox`, `librewolf`, `safari`. Availability depends on the OS and installed
-browser. Use `--profile Default` (or a profile directory/database path) on
-`auth import` to select a particular profile.
+`waterfox`, `librewolf`, `safari`, `ardia`. Availability depends on the OS and
+installed browser. Use `--profile Default` (or a profile directory/database path)
+on `auth import` to select a particular profile.
+
+`ardia` (macOS only) is read through the workspace's shared `ardia` module; its
+`--profile` names an Ardia profile directory, default `Default`.
 
 The CLI verifies the imported session before saving it. Commands then use that
 private session file without reading the browser on every run. Cookies are

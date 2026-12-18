@@ -1,21 +1,22 @@
 # planeta-zdorovo
 
-An HTTP-only Go CLI for the public [Planeta Zdorovo catalog](https://planetazdorovo.ru/), with JSON output and a configurable search city. Requires Go 1.27.2+ to build.
+An HTTP-only Go CLI for the public [Planeta Zdorovo catalog](https://planetazdorovo.ru/), with JSON output and a configurable search city. Requires Go 1.27.3+ to build.
 
 ## Import browser clearance
 
 ```sh
-go run . auth import --browser chrome
+go run . auth import --browser ardia
 go run . config set city "<city-slug>"
 go run . search магний хелат
 ```
 
 Use your existing browser window. You do not need to sign out or create a pharmacy account. If authentication fails, run `go run . auth import --browser chrome` (or select your browser), then retry the command. If import fails, reload the site in that browser until the catalog appears and rerun import.
 
-Import uses [Sweet Cookie v0.0.2](https://github.com/steipete/sweetcookie), following the browser-import approach in [spogo](https://github.com/openclaw/spogo). It reads the selected browser's local cookie store; it does not launch or automate a browser. macOS may show a Keychain prompt.
+Import uses [Sweet Cookie](https://github.com/steipete/sweetcookie), following the browser-import approach in [spogo](https://github.com/openclaw/spogo). It reads the selected browser's local cookie store; it does not launch or automate a browser. macOS may show a Keychain prompt. `ardia` (macOS only) is read through the workspace's shared `ardia` module; its `--browser-profile` names an Ardia profile directory, default `Default`.
 
 ```sh
 go run . auth import --browser firefox
+go run . auth import --browser ardia --browser-profile "Profile 1"
 go run . auth import --browser chrome --browser-profile "Profile 1"
 go run . auth status
 ```

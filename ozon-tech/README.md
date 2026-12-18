@@ -1,7 +1,8 @@
 # ozon-tech
 
 Read the public Ozon Tech vacancy catalog through its browser API. Requires Go
-and an existing Chrome session that can open https://ozon.tech/vacancies/.
+and an existing Ardia session (macOS only) that can open
+https://ozon.tech/vacancies/.
 
 ```sh
 go run . --help
@@ -22,15 +23,16 @@ format or antibot response fails the command instead of emitting partial data.
 An empty `work_formats` array is preserved even when returned for a format filter.
 
 `auth import` uses sweetcookie to copy only `__Secure-ETC`, `__Secure-ab-group`
-and `abt_data` from Chrome into an owner-only file under the OS config directory.
-Account access/refresh tokens are excluded. Choose a profile with
-`--browser-profile 'Profile 1'`, or provide a SweetCookie inline file with
+and `abt_data` from Ardia into an owner-only file under the OS config directory.
+Account access/refresh tokens are excluded. `--browser-profile` names an Ardia
+profile directory (default `Default`), e.g. `--browser-profile 'Profile 1'`;
+Ardia import is macOS-only. Alternatively provide a SweetCookie inline file with
 `--cookies-file FILE`. All commands accept `--session-file FILE` and
 `--timeout 3m`; place flags after the command and before a vacancy ID.
 
-Only explicit import accesses Chrome/Keychain. `auth status` reports local cookie
+Only explicit import accesses Ardia/Keychain. `auth status` reports local cookie
 availability, while `--check` also tests the live API; neither claims an account
-login. Refresh the site in Chrome and import again if challenged. Cookies never
+login. Refresh the site in Ardia and import again if challenged. Cookies never
 appear in command output. Public API contracts were verified in Chrome on
 2026-11-09: `POST /p-api/ozon-tech/vacancy/list` with `filters`, `page`,
 `page_limit`, and `GET /p-api/ozon-tech/vacancy/<id>`. No application actions.

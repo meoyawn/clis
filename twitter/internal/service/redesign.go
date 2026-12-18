@@ -35,8 +35,8 @@ func redesignedData(document []byte) (pageIdentity, []json.RawMessage, error) {
 			}
 		}
 		for _, match := range streamedResult.FindAllIndex(body, -1) {
-			var payload string
-			if err := json.NewDecoder(bytes.NewReader(body[match[1]:])).Decode(&payload); err != nil {
+			payload, err := jsStringLiteral(body[match[1]:])
+			if err != nil {
 				return identity, nil, fmt.Errorf("decode streamed X result: %w", err)
 			}
 			if !json.Valid([]byte(payload)) {
@@ -46,7 +46,7 @@ func redesignedData(document []byte) (pageIdentity, []json.RawMessage, error) {
 		}
 	}
 	if identity.ID == "" || identity.Handle == "" {
-		return identity, nil, fmt.Errorf("the redesigned X page does not expose a signed-in account; reimport the selected Chrome session")
+		return identity, nil, fmt.Errorf("the redesigned X page does not expose a signed-in account; reimport the selected Ardia session")
 	}
 	if _, err := domain.Handle(identity.Handle); err != nil {
 		return identity, nil, err
@@ -57,19 +57,62 @@ func redesignedData(document []byte) (pageIdentity, []json.RawMessage, error) {
 	return identity, results, nil
 }
 
+// jsStringLiteral decodes the double-quoted JavaScript string literal at the
+// start of source. X's router serializer emits JSON escapes plus \xHH, which
+// it uses for "<" (\x3C) so the payload cannot close its script element.
+func jsStringLiteral(source []byte) (string, error) {
+	if len(source) == 0 || source[0] != '"' {
+		return "", fmt.Errorf("expected a double-quoted string literal")
+	}
+	// Rewrite \xHH as the equivalent \u00HH; encoding/json validates the rest.
+	literal := []byte{'"'}
+	for i := 1; i < len(source); i++ {
+		switch source[i] {
+		case '"':
+			var value string
+			if err := json.Unmarshal(append(literal, '"'), &value); err != nil {
+				return "", err
+			}
+			return value, nil
+		case '\\':
+			if i+1 < len(source) && source[i+1] == 'x' {
+				if i+3 >= len(source) || !isHex(source[i+2]) || !isHex(source[i+3]) {
+					return "", fmt.Errorf("invalid escape sequence `\\x` in string")
+				}
+				literal = append(append(literal, `\u00`...), source[i+2:i+4]...)
+				i += 3
+				continue
+			}
+			if i+1 >= len(source) {
+				return "", fmt.Errorf("unterminated string literal")
+			}
+			literal = append(literal, source[i:i+2]...)
+			i++
+		default:
+			literal = append(literal, source[i])
+		}
+	}
+	return "", fmt.Errorf("unterminated string literal")
+}
+
+func isHex(ch byte) bool {
+	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
 func (c *Client) bootstrapRedesigned(document []byte) (domain.Profile, error) {
 	identity, results, err := redesignedData(document)
 	if err != nil {
 		return domain.Profile{}, err
 	}
 	if identity.ID != c.session.UserID() {
-		return domain.Profile{}, fmt.Errorf("signed-in redesigned X account does not match selected Chrome cookie identity")
+		return domain.Profile{}, fmt.Errorf("signed-in redesigned X account does not match selected Ardia cookie identity")
 	}
 	owner, err := profileInResults(results, identity.ID, identity.Handle)
 	if err != nil {
 		return domain.Profile{}, err
 	}
 	c.redesigned = true
+	c.operations = map[string]string{}
 	c.owner = owner
 	c.bootstrapDocument = string(document)
 	return owner, nil

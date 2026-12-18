@@ -113,7 +113,9 @@ func TestPostPackageLifecycle(t *testing.T) {
 						case strings.HasSuffix(r.URL.Path, "/shared.js"):
 							return response(200, `const token="AAAAA`+strings.Repeat("a", 70)+`";`), nil
 						case strings.HasSuffix(r.URL.Path, "/routes.js"):
-							return response(200, "const route={path:`/compose/post`,lazyComponent:()=>import(`./composer.js`)};const signer=()=>import(`./signer.js`).then(e=>e.default());"), nil
+							// Live layout, 9 December 2026: the composer loader is defined
+							// before its route, and later routes import other modules inline.
+							return response(200, "function lh(){return F(async()=>{let{TweetComposerSlot:e}=await import(`./composer.js`);return{TweetComposerSlot:e}},__vite__mapDeps([1,2])).then(({TweetComposerSlot:e})=>e)}const route={path:`/compose/post`,backgroundPath:`/home`,beforeLoad:({context:e})=>{if(e)throw U({to:`/compose/post`})},lazyComponent:lh,staticData:{}};const other={path:`/i/other`,lazyComponent:()=>import(`./other.js`)};const signer=()=>import(`./signer.js`).then(e=>e.default());"), nil
 						case strings.HasSuffix(r.URL.Path, "/composer.js"):
 							return response(200, "const op={params:{id:`test-query`,metadata:{},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:{__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider:P}}};"), nil
 						case strings.HasSuffix(r.URL.Path, "/signer.js"):

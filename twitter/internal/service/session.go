@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -41,9 +42,9 @@ func (s Session) UserID() string {
 }
 
 func ImportSession(ctx context.Context, profile string) (Session, error) {
-	result, err := sweetcookie.Get(ctx, sweetcookie.Options{URL: "https://x.com/", Names: []string{"auth_token", "ct0", "twid"}, Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome}, Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile}, Mode: sweetcookie.ModeMerge, Timeout: 30 * time.Second})
+	result, err := ardia.Get(ctx, sweetcookie.Options{URL: "https://x.com/", Names: []string{"auth_token", "ct0", "twid"}, Browsers: []sweetcookie.Browser{ardia.Browser}, Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile}, Mode: sweetcookie.ModeMerge, Timeout: 30 * time.Second})
 	if err != nil {
-		return Session{}, fmt.Errorf("SweetCookie could not read the selected Chrome profile; check that x.com is signed in and Keychain access is available")
+		return Session{}, fmt.Errorf("SweetCookie could not read the selected Ardia profile; check that x.com is signed in and Keychain access is available")
 	}
 	type source struct {
 		store     sweetcookie.Source
@@ -78,7 +79,7 @@ func ImportSession(ctx context.Context, profile string) (Session, error) {
 		}
 	}
 	if len(found) != 1 {
-		return Session{}, fmt.Errorf("found %d complete X cookie sets; select one Chrome profile with --profile (auth_token, ct0 and twid must share a source)", len(found))
+		return Session{}, fmt.Errorf("found %d complete X cookie sets; select one Ardia profile with --profile (auth_token, ct0 and twid must share a source)", len(found))
 	}
 	return found[0], nil
 }

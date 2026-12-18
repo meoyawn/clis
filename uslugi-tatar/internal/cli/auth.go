@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/meoyawn/clis/uslugi-tatar/internal/domain"
 	"github.com/steipete/sweetcookie"
 	"golang.org/x/net/html"
@@ -173,8 +174,8 @@ func runAuth(ctx context.Context, args []string, out, errOut io.Writer) error {
 	flags.SetOutput(errOut)
 	var browser, profile string
 	if args[0] == "import" {
-		flags.StringVar(&browser, "browser", "", "browser to read, e.g. chrome, firefox, safari, brave, arc, edge")
-		flags.StringVar(&profile, "profile", "", "browser profile name, directory or cookie database path")
+		flags.StringVar(&browser, "browser", "", "browser to read, e.g. ardia, chrome, firefox, safari, brave, arc, edge")
+		flags.StringVar(&profile, "profile", "", "browser profile name, directory or cookie database path (Ardia: profile directory, default Default)")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -220,7 +221,7 @@ func importSession(ctx context.Context, browser domain.Browser, profile, path st
 	if profile != "" {
 		options.Profiles = map[sweetcookie.Browser]string{source: profile}
 	}
-	result, err := sweetcookie.Get(ctx, options)
+	result, err := ardia.Get(ctx, options)
 	if err != nil || len(result.Cookies) == 0 {
 		return fmt.Errorf("SweetCookie could not import usable portal cookies from %s (%d warnings); log in there first, check OS keychain access, or select --profile", browser, len(result.Warnings))
 	}

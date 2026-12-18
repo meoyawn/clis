@@ -16,7 +16,7 @@ Commands:
   id      Show product details, ingredients, prices, and availability
 
 Setup:
-  go run . auth import --browser chrome
+  go run . auth import --browser ardia
   go run . config set city <city-slug>
   go run . search 'магний хелат'
 
@@ -107,6 +107,7 @@ Private-window cookies cannot be imported; macOS may show a Keychain prompt.
 
 For Chrome profiles, copy Profile Path from chrome://version into --browser-profile;
 the browser's friendly profile name can differ from its on-disk directory.
+Ardia (macOS only): --browser-profile names an Ardia profile directory (default Default).
 Cookies are saved privately in os.UserConfigDir()/planeta/auth.json.
 Output includes cookie names, expiry, and location, never values or account cookies.
 If authentication fails, rerun import and retry the command. If import fails,
@@ -114,7 +115,7 @@ reload the site in that browser and rerun import; the CLI does not wait for refr
 Failed imports preserve the previous store. Import makes 0 HTTP requests.
 
 Examples:
-  planeta-zdorovo auth import --browser chrome
+  planeta-zdorovo auth import --browser ardia
   planeta-zdorovo auth import --browser firefox
   planeta-zdorovo auth import --browser chrome --browser-profile '/path/to/Profile 1'`
 	case "auth status":

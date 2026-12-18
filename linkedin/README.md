@@ -4,11 +4,11 @@ A Go CLI that returns LinkedIn people searches, company people and job openings,
 signed-in session. Cookie import uses [SweetCookie](https://github.com/steipete/sweetcookie/).
 
 ```sh
-go run . auth login --browser chrome
+go run . auth login --browser ardia
 go run . companies people example-company
 ```
 
-Requires Go 1.27.2 or newer. Examples use placeholder company slugs and IDs;
+Requires Go 1.27.3 or newer. Examples use placeholder company slugs and IDs;
 replace them with the company you want to look up.
 
 ```sh
@@ -30,6 +30,7 @@ Sign in to linkedin.com in your browser, then import its cookies:
 
 ```sh
 go run . auth login                         # first usable browser session
+go run . auth login --browser ardia --profile 'Profile 1'
 go run . auth login --browser chrome --profile 'Your Chrome'
 go run . auth login --browser arc
 go run . auth login --cookies-file /path/to/cookies.json
@@ -40,7 +41,10 @@ go run . auth logout
 The JSON import accepts SweetCookie's cookie array or `{ "cookies": [...] }`
 format. It must contain `li_at` and `JSESSIONID` for `.linkedin.com` from the
 same signed-in browser profile. Browser import may prompt for Keychain/keyring
-access. Only those two cookies are saved, in `cookies.json` under the OS user
+access. `ardia` (macOS only) is read through the workspace's shared `ardia`
+module; its `--profile` names an Ardia profile directory, default `Default`.
+Without `--browser`, login tries Ardia first, then SweetCookie's default
+browsers. Only those two cookies are saved, in `cookies.json` under the OS user
 configuration directory's `linkedin` folder (on macOS,
 `~/Library/Application Support/linkedin`). The directory is mode `0700`, and
 the file is mode `0600`. Set `LINKEDIN_CONFIG_DIR` to choose another directory.

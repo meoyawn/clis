@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	ozon "github.com/meoyawn/clis/ozon/internal/service"
-	"github.com/steipete/sweetcookie"
 )
 
 type dependencies struct {
@@ -32,7 +32,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err == nil {
 			c.SetAntibotSource(webviewAntibot)
 		}
-		return dependencies{client: c, readCookies: sweetcookie.Get, close: h.CloseIdleConnections}, err
+		return dependencies{client: c, readCookies: ardia.Get, close: h.CloseIdleConnections}, err
 	})
 }
 

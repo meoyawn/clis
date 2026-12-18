@@ -32,7 +32,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs.Bool("json", false, "JSON output")
 	var profile, cookieFile string
 	if command == "auth" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile for auth import")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory or absolute path for auth import")
 		fs.StringVar(&cookieFile, "cookies-file", "", "SweetCookie inline file for auth import")
 	}
 	var crawl, comparison, issueID, filterID, columns, level, search, sortValue string

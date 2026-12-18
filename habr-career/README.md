@@ -16,8 +16,10 @@ go run . application prepare 1000000000 --resume YOUR_ALIAS --text-file letter.t
 go run . application submit --draft draft.json
 ```
 
-Only `auth import` accesses Chrome through SweetCookie. `auth status` is local;
-workflow commands use the saved owner-only jar. An available cookie is not proof
+Only `auth import` accesses Ardia, through SweetCookie and the workspace's shared
+`ardia` module (macOS only); `--browser-profile` names an Ardia profile directory,
+default `Default`. `auth status` is local; workflow commands use the saved
+owner-only jar. An available cookie is not proof
 of server-side authentication. The skill and `--help` document the workflow.
 
 Submission is a deliberate write under the user's authorization, never a tooling

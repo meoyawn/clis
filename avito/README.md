@@ -6,7 +6,7 @@ The web protocol follows observed Avito responses. Parser and command tests use 
 
 ## Run
 
-Requires Go 1.27.2 or newer. Run from this CLI directory:
+Requires Go 1.27.3 or newer. Run from this CLI directory:
 
 ```sh
 go run . --help
@@ -15,7 +15,7 @@ go run . --help
 ## Import authentication
 
 ```sh
-go run . auth import --browser chrome
+go run . auth import --browser ardia
 # Signed in as Алексей Пример. Session saved.
 go run . auth status
 # Signed in as Алексей Пример.
@@ -23,7 +23,7 @@ go run . auth status
 
 The name above is an example. Both commands check Avito's current profile and show the account name returned by Avito. Success means the session was verified. Missing or rejected sessions, browser checks, connection failures, and unexpected responses exit nonzero with a short explanation and a next step. An unavailable check is not treated as a signed-out account.
 
-Supported browsers: `chrome`, `firefox`, `brave`, `edge`, `safari`. The browser must have an existing Avito session. Select another profile when needed:
+Supported browsers: `chrome`, `firefox`, `brave`, `edge`, `safari`, `ardia`. `ardia` (macOS only) goes through the workspace's shared `ardia` module; its `--browser-profile` names an Ardia profile directory, default `Default`. The browser must have an existing Avito session. Select another profile when needed:
 
 ```sh
 go run . auth import --browser chrome --browser-profile 'Profile 1'
@@ -33,7 +33,7 @@ Import reads the selected browser locally through sweetcookie; OS Keychain/keyri
 
 `auth status` checks the saved session with the same profile request, without reading the browser or changing the saved session. Missing or fully expired credentials fail locally. Both auth commands accept `--timeout 60s` and `--user-agent '…'`.
 
-Use `go run . auth status --json` or `go run . auth import --browser chrome --json` for scripts and cookie diagnostics. JSON includes the verified account, `is_authenticated`, `login_verified`, check time, browser/profile, import time, cookie names and counts, and expiry information, without cookie values. When a check fails, JSON includes an `error` and the command still exits nonzero. An omitted `is_authenticated` means the account could not be checked. `login_verified` records whether Avito gave a definitive signed-in or signed-out result. Search/show include Avito's `is_authenticated` flag when present and warn if saved cookies produce a logged-out response.
+Use `go run . auth status --json` or `go run . auth import --browser ardia --json` for scripts and cookie diagnostics. JSON includes the verified account, `is_authenticated`, `login_verified`, check time, browser/profile, import time, cookie names and counts, and expiry information, without cookie values. When a check fails, JSON includes an `error` and the command still exits nonzero. An omitted `is_authenticated` means the account could not be checked. `login_verified` records whether Avito gave a definitive signed-in or signed-out result. Search/show include Avito's `is_authenticated` flag when present and warn if saved cookies produce a logged-out response.
 
 The credential file is `avito/auth.json` inside Go's user config directory: `~/Library/Application Support/avito/auth.json` on macOS, or `$XDG_CONFIG_HOME/avito/auth.json` (default `~/.config/avito/auth.json`) on Linux. It contains decrypted cookie values and is written atomically with mode `0600` in a `0700` directory. Import/status output never includes those values. Browser session cookies with no expiry remain stored until replaced; the profile check verifies their current server-side validity.
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 	"golang.org/x/net/publicsuffix"
 )
@@ -18,7 +19,7 @@ func BrowserClient(ctx context.Context, base *url.URL, profile, cookieFile strin
 		return nil, fmt.Errorf("invalid HH base URL %q: expected https://hh.ru or an hh.ru subdomain", base.Redacted())
 	}
 	if profile == "" {
-		return nil, fmt.Errorf("invalid Chrome profile %q: choose an explicit profile", profile)
+		return nil, fmt.Errorf("invalid Ardia profile %q: choose an explicit profile", profile)
 	}
 	headers = headers.Clone()
 	if headers == nil {
@@ -31,17 +32,17 @@ func BrowserClient(ctx context.Context, base *url.URL, profile, cookieFile strin
 		}
 		headers.Set("User-Agent", agent)
 	}
-	opts := sweetcookie.Options{URL: base.String() + "/", Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome}, Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile}, Timeout: 15 * time.Second}
+	opts := sweetcookie.Options{URL: base.String() + "/", Browsers: []sweetcookie.Browser{ardia.Browser}, Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile}, Timeout: 15 * time.Second}
 	if cookieFile != "" {
 		opts.Browsers = []sweetcookie.Browser{sweetcookie.BrowserInline}
 		opts.Inline = sweetcookie.InlineCookies{File: cookieFile}
 	}
-	result, err := sweetcookie.Get(ctx, opts)
+	result, err := ardia.Get(ctx, opts)
 	if err != nil {
-		return nil, fmt.Errorf("load Chrome cookies via sweetcookie: %w", err)
+		return nil, fmt.Errorf("load Ardia cookies via sweetcookie: %w", err)
 	}
 	if len(result.Cookies) == 0 {
-		return nil, fmt.Errorf("no hh.ru cookies in Chrome profile %q; sign in to hh.ru in that profile; sweetcookie warnings: %v", profile, result.Warnings)
+		return nil, fmt.Errorf("no hh.ru cookies in Ardia profile %q; sign in to hh.ru in that profile; sweetcookie warnings: %v", profile, result.Warnings)
 	}
 	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 	if err != nil {
@@ -73,7 +74,7 @@ func browserHTTPClient(base *url.URL, jar http.CookieJar, transport http.RoundTr
 			return &BrowserAccessError{reason: fmt.Sprintf("refusing redirect outside selected HH origin to %s", req.URL.Redacted())}
 		}
 		if strings.Contains(req.URL.Path, "/account/login") || strings.Contains(req.URL.Path, "/account/signup") {
-			return &BrowserAccessError{reason: "hh.ru authentication redirect; stop and sign in to the selected Chrome profile"}
+			return &BrowserAccessError{reason: "hh.ru authentication redirect; stop and sign in to the selected Ardia profile"}
 		}
 		if len(via) >= 5 {
 			return &BrowserAccessError{reason: "too many HH redirects; stopped"}

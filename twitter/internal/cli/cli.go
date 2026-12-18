@@ -17,7 +17,7 @@ import (
 	"github.com/meoyawn/clis/twitter/internal/service"
 )
 
-const help = `Use your existing X session through SweetCookie. Run from this module.
+const help = `Use your existing Ardia X session through SweetCookie. Run from this module.
 
 Usage:
   go run . auth import [--profile 'Default']
@@ -64,9 +64,10 @@ followed by an independent read confirming absence. No retries.
 Text is never truncated. A conservative 280-character upper bound may overcount
 URLs and compound emoji. A saved attempt blocks duplicate/uncertain sends.
 
-auth import/status are local-only. Other commands verify the selected account
-against X's bootstrap. Reads decode streamed page JSON; classic API responses
-remain supported. Publishing discovers current public modules and query IDs.
+auth import/status are local-only. --profile names an Ardia profile directory
+or absolute path; Ardia import is macOS-only. Other commands verify the selected
+account against X's bootstrap. Reads decode streamed page JSON; classic API
+responses remain supported. Publishing discovers current public modules and query IDs.
 Reads export no private contact fields. Post output includes direct public photo
 URLs in image_urls.
 posts read includes parents oldest first and visible direct replies from one
@@ -212,7 +213,7 @@ func auth(ctx context.Context, args []string, dir string, out, errOut io.Writer)
 	if args[0] == "import" {
 		fs := flag.NewFlagSet("auth import", flag.ContinueOnError)
 		fs.SetOutput(errOut)
-		profile := fs.String("profile", "Default", "Chrome profile name or directory")
+		profile := fs.String("profile", "Default", "Ardia profile directory name or absolute path")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}

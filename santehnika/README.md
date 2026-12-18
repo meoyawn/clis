@@ -4,7 +4,7 @@ Read-only public catalog for https://santehnika-online.ru/, with Kazan as the re
 
 ```sh
 go run . --help
-go run . auth import --browser chrome --browser-profile Default
+go run . auth import --browser ardia --browser-profile Default
 go run . list /smesiteli/na_kukhnyu/ --include-filters
 go run . search 'смеситель для кухни' --limit 10
 go run . details PRODUCT_URL
@@ -13,9 +13,9 @@ go run . availability API_ID_FROM_SEARCH_OR_LIST
 
 Flags may precede or follow positional arguments. `--filter KEY=VALUE` repeats values from the returned filter definitions; `--limit` trims one server page without requesting more products. Images are returned as URLs, never fetched. Download selected URLs directly with curl and view locally.
 
-The site was inspected through Chrome on 2026-10-27. Cookie-free requests, including ChatGPT-User, were rejected. `auth import` uses steipete/sweetcookie to copy the storefront session from the existing Chrome profile, including the site session, city, fingerprint and CAPTCHA-clearance cookies. Cookies are restricted to the storefront domain and root path, and stored outside the checkout with mode 0600; values are never printed. Cookies from other sites are excluded. Import/status make no HTTP requests. Use `--user-agent` during import if the browser version changes.
+The site was inspected through Chrome on 2026-10-27. Cookie-free requests, including ChatGPT-User, were rejected. `auth import` uses steipete/sweetcookie, through the workspace's shared `ardia` module, to copy the storefront session from an existing Ardia profile directory (`--browser-profile`, default `Default`; Ardia import is macOS-only), including the site session, city, fingerprint and CAPTCHA-clearance cookies. Cookies are restricted to the storefront domain and root path, and stored outside the checkout with mode 0600; values are never printed. Cookies from other sites are excluded. Import/status make no HTTP requests. Use `--user-agent` during import if the browser version changes.
 
-Protection responses, including challenge HTML with status 200, stop the command without retries. The entrypoint opens the page in Chrome (the storefront for POST endpoints); complete the check manually, import the same profile, and retry explicitly. The HTTP client uses a fixed Chrome-compatible TLS/HTTP2 profile, browser request headers and the last catalog page as its Referer. It does not rotate browser identities or solve challenges.
+Protection responses, including challenge HTML with status 200, stop the command without retries. The entrypoint opens the page in Ardia (the storefront for POST endpoints); complete the check manually, import the same profile, and retry explicitly. The HTTP client uses a fixed Chrome-compatible TLS/HTTP2 profile, browser request headers and the last catalog page as its Referer. It does not rotate browser identities or solve challenges.
 
 `search` makes one form POST to `/ajax/react/searchProducts/`. `list --section ID` uses `/ajax/react/productList/`; section 5316 is kitchen mixers. Both return compact JSON. Section requests preserve the observed `pageType=category` and `perpage=69` fields. The first HTML page omits default pagination/sort parameters to avoid a redundant redirect. `search --include-filters` and `list CATEGORY_URL --include-filters` instead make one GET, decoding the embedded `stateSd` catalog and filter definitions.
 

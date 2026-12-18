@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -27,7 +28,7 @@ type Session struct {
 
 func ChromeHeaders(ctx context.Context) (http.Header, error) {
 	if runtime.GOOS != "darwin" {
-		return nil, fmt.Errorf("automatic Chrome headers require macOS; supply auth login --headers-file from the selected Chrome session")
+		return nil, fmt.Errorf("automatic Chrome headers require macOS; supply auth login --headers-file from the selected Ardia session")
 	}
 	data, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString").Output()
 	if err != nil {
@@ -47,10 +48,10 @@ func ChromeHeaders(ctx context.Context) (http.Header, error) {
 
 func ImportSession(ctx context.Context, profile, headersFile string) (*Session, error) {
 	if strings.TrimSpace(profile) == "" {
-		return nil, fmt.Errorf("invalid Chrome profile %q", profile)
+		return nil, fmt.Errorf("invalid Ardia profile %q", profile)
 	}
 	if strings.TrimSpace(headersFile) == "" {
-		return nil, fmt.Errorf("--headers-file is required: capture native request headers from the running Chrome profile; its version may differ from the installed app")
+		return nil, fmt.Errorf("--headers-file is required: capture native request headers from the running Ardia profile; its version may differ from the installed app")
 	}
 	data, err := os.ReadFile(headersFile)
 	if err != nil {
@@ -73,11 +74,11 @@ func ImportSession(ctx context.Context, profile, headersFile string) (*Session, 
 		}
 	}
 	if headers.Get("User-Agent") == "" {
-		return nil, fmt.Errorf("headers file must include the selected Chrome User-Agent")
+		return nil, fmt.Errorf("headers file must include the selected Ardia User-Agent")
 	}
-	result, err := sweetcookie.Get(ctx, sweetcookie.Options{URL: Origin + "/", Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome}, Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile}, Timeout: 15 * time.Second})
+	result, err := ardia.Get(ctx, sweetcookie.Options{URL: Origin + "/", Browsers: []sweetcookie.Browser{ardia.Browser}, Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile}, Timeout: 15 * time.Second})
 	if err != nil {
-		return nil, fmt.Errorf("read selected Chrome cookies with SweetCookie: %w", err)
+		return nil, fmt.Errorf("read selected Ardia cookies with SweetCookie: %w", err)
 	}
 	s := &Session{Profile: profile, ImportedAt: time.Now().UTC(), Headers: headers}
 	for _, c := range result.Cookies {
@@ -94,7 +95,7 @@ func ImportSession(ctx context.Context, profile, headersFile string) (*Session, 
 		s.Cookies = append(s.Cookies, cookie)
 	}
 	if len(s.Cookies) == 0 {
-		return nil, fmt.Errorf("no Glassdoor cookies in Chrome profile %q; sign in there before importing", profile)
+		return nil, fmt.Errorf("no Glassdoor cookies in Ardia profile %q; sign in there before importing", profile)
 	}
 	return s, nil
 }

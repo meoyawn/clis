@@ -56,7 +56,7 @@ func (c *Client) ReadChat(ctx context.Context, recipient domain.Profile) (ChatPa
 	if err != nil {
 		return ChatPage{}, err
 	}
-	if err := c.PrepareWriteMetadata(ctx); err != nil {
+	if err := c.PrepareSigning(ctx); err != nil {
 		return ChatPage{}, err
 	}
 	data, err := c.chatRead(ctx, domain.ChatReadOperation(), map[string]any{

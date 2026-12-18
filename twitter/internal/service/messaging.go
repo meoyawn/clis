@@ -100,7 +100,7 @@ func (c *Client) MessagingAvailability(ctx context.Context, handle string) (Mess
 	if err != nil {
 		return MessagingAvailability{}, err
 	}
-	if err := c.PrepareWriteMetadata(ctx); err != nil {
+	if err := c.PrepareSigning(ctx); err != nil {
 		return MessagingAvailability{}, err
 	}
 	queryID, err := c.messagingQueryID(ctx)

@@ -45,7 +45,7 @@ Commands:
   help [command]              Show help for a command
 
 Quick start:
-  linkedin auth login --browser chrome
+  linkedin auth login --browser ardia
   linkedin companies people example-company
   linkedin companies people example-company --all
 
@@ -194,6 +194,7 @@ No total is inferred. Search results are candidates, not verified identities or
 mutual connections: use people profile, then people mutuals for a warm path.
 Failures stop the batch without retries, subsequent queries, or partial JSON.
 Zero matches require an explicit "No results found" state; unknown pages fail.
+Anonymized "LinkedIn Member" cards have no profile and are omitted.
 Captures may contain private data and never overwrite an existing file.
 `
 
@@ -307,7 +308,7 @@ Commands:
   logout                     Remove the local cookie copy
 
 Examples:
-  linkedin auth login --browser chrome
+  linkedin auth login --browser ardia
   linkedin auth login --browser arc
   linkedin auth status
 
@@ -385,14 +386,17 @@ Options:
 
 Examples:
   linkedin auth login
+  linkedin auth login --browser ardia --profile 'Profile 1'
   linkedin auth login --browser chrome --profile 'Your Chrome'
   linkedin auth login --browser arc
   linkedin auth login --cookies-file /path/to/cookies.json
 
 Browsers:
-  chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas,
-  whale, firefox, zen, floorp, waterfox, librewolf, safari
-  Availability depends on your operating system.
+  ardia, chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet,
+  atlas, whale, firefox, zen, floorp, waterfox, librewolf, safari
+  Availability depends on your operating system. Ardia is macOS only; its
+  --profile names an Ardia profile directory (default Default). Auto tries
+  Ardia first, then SweetCookie's default browsers.
 
 Sign in at linkedin.com in your browser first. Import may prompt for Keychain
 or keyring access. Cookie JSON accepts an array or an object with a cookies array.

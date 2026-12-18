@@ -132,7 +132,7 @@ func (c *Client) Follow(ctx context.Context, target domain.Profile, receipt io.W
 	if before.Following || before.Requested {
 		return before, nil
 	}
-	if err := c.PrepareWriteMetadata(ctx); err != nil {
+	if err := c.PrepareSigning(ctx); err != nil {
 		return FollowState{}, err
 	}
 	// Inspected x-web follow-user contract, 8 November 2026. A follow uses

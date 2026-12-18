@@ -22,9 +22,10 @@ import (
 
 const help = `Levels.fyi salary research. JSON output, read-only native API.
 
-  auth login [--browser chrome] [--profile Default] [--headers-file FILE]
-      SweetCookie import of that Chrome profile, including its actual Cognito
-      idToken. Local session file mode 0600; zero network calls.
+  auth login [--browser ardia] [--profile Default] [--headers-file FILE]
+      SweetCookie import of that Ardia profile directory (name or absolute
+      path; macOS only), including its actual Cognito idToken. Local session
+      file mode 0600; zero network calls.
   auth status
       Local session metadata only; never print cookies or JWTs.
   salaries filters
@@ -64,7 +65,7 @@ const help = `Levels.fyi salary research. JSON output, read-only native API.
       this is not a broad worldwide-hiring market cohort. No built-in employer
       whitelist or automatic worldwide classification.
 
-An expired saved token triggers one local reimport from the same Chrome
+An expired saved token triggers one local reimport from the same Ardia
 profile before the first API request. A changed account or an expired browser
 token stops; open Levels.fyi in that profile, then rerun. No network token
 refresh or request retry is performed.
@@ -108,8 +109,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	var limit, pages int
 	switch command {
 	case "auth login":
-		f.StringVar(&profile, "profile", "Default", "Chrome profile")
-		f.StringVar(&browser, "browser", "chrome", "browser")
+		f.StringVar(&profile, "profile", "Default", "Ardia profile directory name or absolute path")
+		f.StringVar(&browser, "browser", "ardia", "Ardia only")
 		f.StringVar(&headersFile, "headers-file", "", "safe browser header snapshot")
 	case "auth status", "salaries filters":
 	case "search locations":
@@ -202,8 +203,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	sessionPath := filepath.Join(dir, "session.json")
 	if command == "auth login" {
-		if browser != "chrome" {
-			return fmt.Errorf("unsupported browser %q: use chrome", browser)
+		if browser != "ardia" {
+			return fmt.Errorf("unsupported browser %q: use ardia", browser)
 		}
 		s, err := service.ImportSession(ctx, profile, headersFile)
 		if err != nil {
@@ -248,7 +249,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	session, err := service.LoadAuthorizedSession(ctx, sessionPath)
 	if err != nil {
-		return fmt.Errorf("load session: %w; run auth login --browser chrome", err)
+		return fmt.Errorf("load session: %w; run auth login --browser ardia", err)
 	}
 	httpClient, headers, err := service.HTTPClient(session)
 	if err != nil {

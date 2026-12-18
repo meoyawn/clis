@@ -1,12 +1,14 @@
 package cli
 
-const help = `habr-career — Habr Career through a SweetCookie-imported Chrome session; JSON
+const help = `habr-career — Habr Career through a SweetCookie-imported Ardia session; JSON
 
 Usage: habr-career COMMAND [OPTIONS]
 
   auth import [--browser-profile Default] [--cookies-file FILE]
       Import Habr Career session/protection cookies through SweetCookie.
-      Only this command accesses Chrome/Keychain. No network request.
+      --browser-profile names an Ardia profile directory or absolute path;
+      Ardia import is macOS-only. Only this command accesses Ardia/Keychain.
+      No network request.
   auth status
       Inspect the saved jar locally. session_available means an unexpired local
       session cookie exists, not that the website has validated authentication.
@@ -117,13 +119,13 @@ Common options (after COMMAND, including after its ID):
   --session-file FILE   Override the saved owner-only cookie jar
   --output FILE         Save successful JSON atomically with mode 0600
   --timeout DURATION    Whole-command deadline (default 90s)
-  --help, -h            Help without Chrome, cookies or network access
+  --help, -h            Help without Ardia, cookies or network access
 
 Vacancy accepts a numeric ID or https://career.habr.com/vacancies/ID.
 Resume accepts the stable alias or https://career.habr.com/ALIAS.
-Sign in to career.habr.com in Chrome, then auth import. The saved jar is under
+Sign in to career.habr.com in Ardia, then auth import. The saved jar is under
 the OS config directory at habr-career/session.json, owner-only. Workflow commands
-read it directly; they never reopen Chrome/Keychain or automatically import.
+read it directly; they never reopen Ardia/Keychain or automatically import.
 Run auth import again after signing in or when cookies expire. Cookie values,
 CSRF tokens and raw private HTML are never printed or saved in review packages.
 

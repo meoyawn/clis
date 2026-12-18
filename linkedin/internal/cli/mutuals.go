@@ -126,7 +126,7 @@ func parseMutualsPage(r io.Reader) ([]person, bool, error) {
 func peopleSearchCards(screen *html.Node) ([]person, bool, error) {
 	people := []person{}
 	seen := make(map[string]bool)
-	hasMore := false
+	hasMore, anonymous := false, 0
 	for n := range screen.Descendants() {
 		if attr(n, "data-testid") == "pagination-controls-next-button-visible" {
 			hasMore = true
@@ -165,6 +165,13 @@ func peopleSearchCards(screen *html.Node) ([]person, bool, error) {
 				p.ProfileURN = "urn:li:fsd_profile:" + id
 			}
 		}
+		// LinkedIn anonymizes some out-of-network members: the card names
+		// "LinkedIn Member" and links only to the home page, so there is no
+		// person to return. Every other card without a profile link still fails.
+		if p.URL == "" && len(paragraphs) > 0 && paragraphs[0] == "LinkedIn Member" {
+			anonymous++
+			continue
+		}
 		if p.URL == "" || len(paragraphs) == 0 {
 			return nil, false, fmt.Errorf("LinkedIn people result structure has changed (profile link: %t, paragraphs: %d); no partial result returned", p.URL != "", len(paragraphs))
 		}
@@ -187,7 +194,7 @@ func peopleSearchCards(screen *html.Node) ([]person, bool, error) {
 			people = append(people, p)
 		}
 	}
-	if len(people) == 0 {
+	if len(people) == 0 && anonymous == 0 {
 		return nil, false, fmt.Errorf("LinkedIn returned no recognizable people; an empty, restricted, or changed search cannot yet be distinguished")
 	}
 	return people, hasMore, nil

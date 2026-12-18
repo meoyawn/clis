@@ -1,13 +1,15 @@
 # HH MCP Events
 
-Run the read-only stdio server through the existing Chrome account:
+Run the read-only stdio server through the existing Ardia account (cookie import
+is macOS-only):
 
 ```sh
 cd /Users/meoyawn/Developer/clis/hh
 go run . mcp serve
 ```
 
-Global `--profile`, `--cookies-file` and `--headers-file` options still apply.
+Global `--profile` (an Ardia profile directory, default `Default`),
+`--cookies-file` and `--headers-file` options still apply.
 `--interval 15s` sets the minimum time between reads of the same chat (1s to
 5m). Concurrent subscriptions and `read_chat` share that chat's cached page.
 Every actual HH read takes the same exclusive account lock as ordinary CLI
@@ -33,7 +35,7 @@ Events are not advertised or served under that revision. Only poll delivery
 is offered: `events/stream` returns `Unsupported` (`-32026`) with
 `data: {"feature":"deliveryMode","value":"push"}`. This stdio server has no
 authenticated MCP principal, so webhook `events/subscribe` and
-`events/unsubscribe` return `Forbidden` (`-32024`). Upstream Chrome credentials
+`events/unsubscribe` return `Forbidden` (`-32024`). Upstream Ardia credentials
 authorize HH reads; they do not authenticate an MCP caller for webhooks.
 
 Subscribe to `hh.chat.reply` with an explicit chat ID or URL:

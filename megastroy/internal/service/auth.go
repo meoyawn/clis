@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -24,15 +25,17 @@ const (
 	braveBrowser   = "brave"
 	edgeBrowser    = "edge"
 	safariBrowser  = "safari"
+	ardiaBrowser   = "ardia"
 )
 
-var browserValues = [...]string{chromeBrowser, firefoxBrowser, braveBrowser, edgeBrowser, safariBrowser}
+var browserValues = [...]string{chromeBrowser, firefoxBrowser, braveBrowser, edgeBrowser, safariBrowser, ardiaBrowser}
 
 func Chrome() Browser            { return Browser{chromeBrowser} }
 func Firefox() Browser           { return Browser{firefoxBrowser} }
 func Brave() Browser             { return Browser{braveBrowser} }
 func Edge() Browser              { return Browser{edgeBrowser} }
 func Safari() Browser            { return Browser{safariBrowser} }
+func Ardia() Browser             { return Browser{ardiaBrowser} }
 func (b Browser) String() string { return b.value }
 func NewBrowserFromValue(value string) (Browser, error) {
 	switch value {
@@ -46,6 +49,8 @@ func NewBrowserFromValue(value string) (Browser, error) {
 		return Edge(), nil
 	case safariBrowser:
 		return Safari(), nil
+	case ardiaBrowser:
+		return Ardia(), nil
 	default:
 		return Browser{}, fmt.Errorf("invalid browser %q; allowed values: %v", value, browserValues)
 	}
@@ -156,7 +161,7 @@ func (a AuthStore) Load() (Session, error) {
 		return Session{}, fmt.Errorf("inspect auth store: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return Session{}, fmt.Errorf("auth store %q must be a regular owner-only file; re-import with megastroy auth import --browser chrome", a.Path)
+		return Session{}, fmt.Errorf("auth store %q must be a regular owner-only file; re-import with megastroy auth import --browser ardia", a.Path)
 	}
 	f, err := os.Open(a.Path)
 	if err != nil {
@@ -169,7 +174,7 @@ func (a AuthStore) Load() (Session, error) {
 	}
 	var session Session
 	if len(b) > maxSessionBytes || json.Unmarshal(b, &session) != nil || session.Version != 1 || session.ImportedAt.IsZero() || len(session.Cookies) == 0 || strings.ContainsAny(session.UserAgent, "\r\n") {
-		return Session{}, fmt.Errorf("invalid auth store %q; re-import with megastroy auth import --browser chrome", a.Path)
+		return Session{}, fmt.Errorf("invalid auth store %q; re-import with megastroy auth import --browser ardia", a.Path)
 	}
 	for _, c := range session.Cookies {
 		if !c.valid() {
@@ -244,7 +249,7 @@ func (a AuthStore) Import(ctx context.Context, browser Browser, profile, userAge
 	if profile != "" {
 		opts.Profiles = map[sweetcookie.Browser]string{sweetcookie.Browser(browser.String()): profile}
 	}
-	result, err := sweetcookie.Get(ctx, opts)
+	result, err := ardia.Get(ctx, opts)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -319,7 +324,7 @@ func (s Session) status(path string, now time.Time) *AuthStatus {
 	}
 	slices.Sort(status.CookieNames)
 	if status.UsableCookieCount == 0 {
-		status.Warnings = append(status.Warnings, "No usable saved cookies; run megastroy auth import --browser chrome")
+		status.Warnings = append(status.Warnings, "No usable saved cookies; run megastroy auth import --browser ardia")
 	}
 	return status
 }

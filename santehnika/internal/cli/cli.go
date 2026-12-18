@@ -24,7 +24,7 @@ Usage:
   santehnika details PRODUCT_URL
   santehnika availability API_ID
   santehnika list --section ID [--filter KEY=VALUE]...
-  santehnika auth import [--browser chrome] [--browser-profile Default]
+  santehnika auth import [--browser ardia] [--browser-profile Default]
   santehnika auth status
 
 Options:
@@ -58,12 +58,14 @@ No images are fetched automatically. Download selected URLs with curl/wget and
 view saved files locally. There is no image subcommand.
 
 Requests without browser cookies are rejected.
-Import the existing Chrome session with sweetcookie; import/status are local
-and make no HTTP requests. Cookies for this storefront session are saved with
-owner-only permissions; cookies from other sites are excluded. Requests use
-Chrome-compatible TLS/HTTP2, browser headers and the saved catalog Referer.
+Import the existing Ardia session with sweetcookie (macOS only);
+--browser-profile names an Ardia profile directory or absolute path.
+import/status are local and make no HTTP requests. Cookies for this storefront
+session are saved with owner-only permissions; cookies from other sites are
+excluded. Requests use Chrome-compatible TLS/HTTP2, browser headers and the
+saved catalog Referer.
 Kazan is checked in both session cookies and published page location.
-On a protection page or HTTP 401/403/429 the command stops, opens Chrome and
+On a protection page or HTTP 401/403/429 the command stops, opens Ardia and
 exits with an error. The human completes any check; then import the same
 profile and rerun the command. No automatic retry, challenge solving or cookie refresh.
 `
@@ -102,8 +104,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	var profile, browser string
 	if command == "auth" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile name or path")
-		fs.StringVar(&browser, "browser", "chrome", "Chrome only")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory name or absolute path")
+		fs.StringVar(&browser, "browser", "ardia", "Ardia only")
 	}
 	if err := parseOptions(fs, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -157,8 +159,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	if command == "auth" {
-		if browser != "chrome" {
-			return fmt.Errorf("browser %q is unsupported; use chrome", browser)
+		if browser != "ardia" {
+			return fmt.Errorf("browser %q is unsupported; use ardia", browser)
 		}
 		if fs.Arg(0) == "import" {
 			status, err := service.ImportSession(ctx, *sessionPath, profile, *ua)
@@ -178,7 +180,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(service.SessionStatus(*sessionPath, s).CookieNames) == 0 {
-		return fmt.Errorf("no usable saved cookies; open %s in Chrome, then run go run . auth import --browser chrome", service.Origin)
+		return fmt.Errorf("no usable saved cookies; open %s in Ardia, then run go run . auth import --browser ardia", service.Origin)
 	}
 	if *ua != "" {
 		s.UserAgent = *ua
@@ -225,18 +227,18 @@ func reportError(ctx context.Context, err error, stderr io.Writer) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.CommandContext(ctx, "open", "-a", "Google Chrome", target)
+		cmd = exec.CommandContext(ctx, "open", "-a", "Ardia", target)
 	case "windows":
 		cmd = exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", target)
 	default:
 		cmd = exec.CommandContext(ctx, "xdg-open", target)
 	}
 	if openErr := cmd.Run(); openErr != nil {
-		fmt.Fprintln(stderr, "Open manually in Chrome:", target)
+		fmt.Fprintln(stderr, "Open manually in Ardia:", target)
 	} else {
-		fmt.Fprintln(stderr, "Opened in Chrome:", target)
+		fmt.Fprintln(stderr, "Opened in Ardia:", target)
 	}
-	fmt.Fprintln(stderr, "Complete any protection check manually; import the same Chrome profile and rerun the original command.")
+	fmt.Fprintln(stderr, "Complete any protection check manually; import the same Ardia profile and rerun the original command.")
 }
 func parseOptions(fs *flag.FlagSet, args []string) error {
 	var flags, positionals []string

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -21,7 +22,7 @@ type Browser struct{ value sweetcookie.Browser }
 func NewBrowserFromValue(value string) (Browser, error) {
 	name := sweetcookie.Browser(strings.ToLower(strings.TrimSpace(value)))
 	switch name {
-	case sweetcookie.BrowserChrome, sweetcookie.BrowserChromium, sweetcookie.BrowserEdge,
+	case ardia.Browser, sweetcookie.BrowserChrome, sweetcookie.BrowserChromium, sweetcookie.BrowserEdge,
 		sweetcookie.BrowserBrave, sweetcookie.BrowserVivaldi, sweetcookie.BrowserOpera,
 		sweetcookie.BrowserArc, sweetcookie.BrowserHelium, sweetcookie.BrowserDia,
 		sweetcookie.BrowserComet, sweetcookie.BrowserAtlas, sweetcookie.BrowserWhale,
@@ -29,7 +30,7 @@ func NewBrowserFromValue(value string) (Browser, error) {
 		sweetcookie.BrowserWaterfox, sweetcookie.BrowserLibreWolf, sweetcookie.BrowserSafari:
 		return Browser{value: name}, nil
 	default:
-		return Browser{}, fmt.Errorf("unsupported browser %q; use chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, or safari", value)
+		return Browser{}, fmt.Errorf("unsupported browser %q; use ardia, chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, or safari", value)
 	}
 }
 
@@ -78,7 +79,7 @@ func readBrowserAuth(ctx context.Context, browser Browser, profile string, read 
 		return nil, nil, err
 	}
 	if browser.value == "" {
-		return nil, nil, fmt.Errorf("browser is required; use --browser chrome (or your browser)")
+		return nil, nil, fmt.Errorf("browser is required; use --browser ardia (or your browser)")
 	}
 	opts := sweetcookie.Options{
 		URL:      siteOrigin + "/",
@@ -206,7 +207,7 @@ func loadAuth(path string) (result *authStore, err error) {
 	}
 	var store authStore
 	if len(data) > 64<<10 || json.Unmarshal(data, &store) != nil {
-		return nil, fmt.Errorf("invalid auth store %q; run planeta-zdorovo auth import --browser chrome again", path)
+		return nil, fmt.Errorf("invalid auth store %q; run planeta-zdorovo auth import --browser ardia again", path)
 	}
 	return &store, nil
 }

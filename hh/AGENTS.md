@@ -15,4 +15,4 @@
   IDs stay outside Git. Fixtures use synthetic identities, text, locale and secret
   sentinels. Keep the fixture privacy gate and verify new fixtures are not ignored.
 - Never submit an application or send a message as a live test. CAPTCHA stops the
-  CLI; a human resolves it in the existing Chrome session before any continuation.
+  CLI; a human resolves it in the existing Ardia session before any continuation.

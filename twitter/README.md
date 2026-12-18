@@ -1,7 +1,8 @@
 # twitter
 
-A Go CLI for X using an existing Chrome session imported with
-[SweetCookie](https://github.com/steipete/sweetcookie). Run from this directory:
+A Go CLI for X using an existing Ardia session imported with
+[SweetCookie](https://github.com/steipete/sweetcookie) through the workspace's
+shared `ardia` module (macOS only). Run from this directory:
 
 ```sh
 go run . --help
@@ -16,14 +17,15 @@ go run . posts read https://x.com/example/status/123456789
 go run . posts delete https://x.com/example/status/123456789
 ```
 
-Requires Go 1.27.2. `main.go` delegates to `internal/cli`; account and HTTP logic
+Requires Go 1.27.3. `main.go` delegates to `internal/cli`; account and HTTP logic
 live in `internal/service`, with post references and drafts in `internal/domain`.
 
 ## Session and reads
 
-Import/status are local-only. Only `auth_token`, `ct0` and `twid` from the same
-Chrome source are saved, in the OS user configuration directory's `twitter`
-folder. The directory is 0700 and session file 0600. `TWITTER_CONFIG_DIR` overrides
+Import/status are local-only. `--profile` names an Ardia profile directory
+(default `Default`) or absolute path. Only `auth_token`, `ct0` and `twid` from
+the same Ardia source are saved, in the OS user configuration directory's
+`twitter` folder. The directory is 0700 and session file 0600. `TWITTER_CONFIG_DIR` overrides
 the directory. Keychain access may be requested by SweetCookie. Status does not
 make a network request or prove that X still accepts the session.
 

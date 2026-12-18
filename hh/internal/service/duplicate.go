@@ -16,7 +16,7 @@ import (
 )
 
 // CloneMetadata comes from a paused native Duplicate request. Authentication
-// still uses the selected Chrome account; metadata contains no cookies/tokens.
+// still uses the selected Ardia account; metadata contains no cookies/tokens.
 type CloneMetadata struct {
 	UserPrint  map[string]string `json:"user_print"`
 	UserAgent  string            `json:"user_agent"`
@@ -52,7 +52,7 @@ func (c *Client) validateBrowserMetadata(metadata CloneMetadata) error {
 		return fmt.Errorf("invalid browser metadata: origin must match %s and user_agent must be captured from that browser", c.base)
 	}
 	if selected := c.headers.Get("User-Agent"); selected != "" && selected != metadata.UserAgent {
-		return fmt.Errorf("native resume metadata User-Agent differs from the selected Chrome session; capture both from the same session")
+		return fmt.Errorf("native resume metadata User-Agent differs from the selected Ardia session; capture both from the same session")
 	}
 	if metadata.CapturedAt.IsZero() || time.Since(metadata.CapturedAt) > 24*time.Hour || time.Until(metadata.CapturedAt) > time.Minute {
 		return fmt.Errorf("browser metadata is missing or older than 24 hours; capture the native request again")

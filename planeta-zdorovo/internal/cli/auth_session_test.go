@@ -141,7 +141,7 @@ func TestCookieChallengeStopsWithImportInstructions(t *testing.T) {
 			if !errors.Is(err, errBrowserCheck) || requests != wantRequests || c.requests != wantRequests {
 				t.Fatalf("challenge did not stop immediately: requests=%d err=%v", requests, err)
 			}
-			if !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser chrome") || strings.Contains(err.Error(), "wait") {
+			if !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser ardia") || strings.Contains(err.Error(), "wait") {
 				t.Fatalf("challenge instructions are not actionable: %v", err)
 			}
 		})

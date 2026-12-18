@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -61,7 +62,7 @@ func (s Session) Token() (string, error) {
 		return "", fmt.Errorf("saved session has an invalid auth.token cookie; run auth import")
 	}
 	if s.Cookie.Expires != nil && !s.Cookie.Expires.After(time.Now()) {
-		return "", fmt.Errorf("saved session has expired; sign in in Chrome and run auth import")
+		return "", fmt.Errorf("saved session has expired; sign in in Ardia and run auth import")
 	}
 	token, err := url.PathUnescape(s.Cookie.Value)
 	if err != nil || token == "" || strings.ContainsAny(token, "\r\n\t \x00") {
@@ -70,19 +71,19 @@ func (s Session) Token() (string, error) {
 	return token, nil
 }
 
-// ImportSession is the only operation that reads Chrome or the OS keychain.
+// ImportSession is the only operation that reads Ardia or the OS keychain.
 func ImportSession(ctx context.Context, path, profile string) (AuthStatus, error) {
 	if strings.TrimSpace(profile) == "" {
-		return AuthStatus{}, fmt.Errorf("invalid Chrome profile %q; use --browser-profile", profile)
+		return AuthStatus{}, fmt.Errorf("invalid Ardia profile %q; use --browser-profile", profile)
 	}
-	result, err := sweetcookie.Get(ctx, sweetcookie.Options{
+	result, err := ardia.Get(ctx, sweetcookie.Options{
 		URL: Origin + "/", Names: []string{"auth.token"},
-		Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome},
-		Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile},
+		Browsers: []sweetcookie.Browser{ardia.Browser},
+		Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile},
 		Mode:     sweetcookie.ModeFirst, Timeout: 30 * time.Second,
 	})
 	if err != nil {
-		return AuthStatus{}, fmt.Errorf("read Chrome profile %q using sweetcookie; check profile and OS Keychain access", profile)
+		return AuthStatus{}, fmt.Errorf("read Ardia profile %q using sweetcookie; check profile and OS Keychain access", profile)
 	}
 	s := Session{Profile: profile, ImportedAt: time.Now().UTC()}
 	for _, c := range result.Cookies {
@@ -95,12 +96,12 @@ func ImportSession(ctx context.Context, path, profile string) (AuthStatus, error
 			continue
 		}
 		if s.Cookie.Value != "" && s.Cookie.Value != cookie.Value {
-			return AuthStatus{}, fmt.Errorf("conflicting auth.token cookies in Chrome profile %q; sign in again in that profile", profile)
+			return AuthStatus{}, fmt.Errorf("conflicting auth.token cookies in Ardia profile %q; sign in again in that profile", profile)
 		}
 		s.Cookie = cookie
 	}
 	if s.Cookie.Value == "" {
-		return AuthStatus{}, fmt.Errorf("no usable Tasty Coffee session in Chrome profile %q; sign in to %s and run auth import", profile, Origin)
+		return AuthStatus{}, fmt.Errorf("no usable Tasty Coffee session in Ardia profile %q; sign in to %s and run auth import", profile, Origin)
 	}
 	if err := ctx.Err(); err != nil {
 		return AuthStatus{}, err

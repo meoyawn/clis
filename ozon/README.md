@@ -15,7 +15,7 @@ go run . --help
 Sign in to Ozon in a supported browser, then import its session once:
 
 ```sh
-go run . auth import --browser chrome
+go run . auth import --browser ardia
 # Select a profile if needed:
 go run . auth import --browser chrome --browser-profile 'Profile 1'
 ```
@@ -38,7 +38,7 @@ HTTP requests. The CLI never opens your browser or uses its renewal tokens.
 | List cart items | `go run . cart list` | 1, plus up to 3 validated cart redirects |
 | Add one unit to the cart | `go run . cart add <sku-or-url>` | 1 POST, plus up to 3 validated 307/308 navigation redirects |
 | Remove all units of one SKU | `go run . cart remove <sku-or-url>` | 1 POST, plus up to 3 validated 307/308 navigation redirects |
-| Copy browser session | `go run . auth import --browser chrome` | 0 |
+| Copy browser session | `go run . auth import --browser ardia` | 0 |
 | Check saved authentication | `go run . auth status` | 1, plus up to 3 validated redirects |
 
 **Behavior change:** `show` is now lightweight by default. Existing scripts that
@@ -215,10 +215,12 @@ fully expired saved credentials make zero HTTP requests.
 
 ## Authentication and local data
 
-Supported browsers: `chrome`, `firefox`, `brave`, `edge`, `safari`. Browser cookie
+Supported browsers: `chrome`, `firefox`, `brave`, `edge`, `safari`, `ardia`. Browser cookie
 import uses [sweetcookie](https://github.com/steipete/sweetcookie), following
 [spogo's import implementation](https://github.com/openclaw/spogo/blob/main/internal/cli/auth_import.go).
-OS Keychain/keyring access may be required.
+OS Keychain/keyring access may be required. `ardia` (macOS only) goes through the
+workspace's shared `ardia` module; `--browser-profile` names an Ardia profile
+directory, default `Default`.
 
 `auth import` copies the selected browser's session cookies without contacting
 Ozon. It preserves the session credentials as read by sweetcookie and excludes

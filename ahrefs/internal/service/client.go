@@ -71,7 +71,7 @@ func (c *Client) read(req *http.Request, endpoint string, output any) error {
 		if requestID := resp.Header.Get("X-Request-Id"); diagnosticPattern.MatchString(requestID) {
 			extra += "; request ID: " + requestID
 		}
-		return fmt.Errorf("request to Ahrefs %s returned HTTP %d%s; no retry performed; check the signed-in Chrome session before rerunning", endpoint, resp.StatusCode, extra)
+		return fmt.Errorf("request to Ahrefs %s returned HTTP %d%s; no retry performed; check the signed-in Ardia session before rerunning", endpoint, resp.StatusCode, extra)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
@@ -81,7 +81,7 @@ func (c *Client) read(req *http.Request, endpoint string, output any) error {
 		return fmt.Errorf("response from Ahrefs %s exceeded %d bytes", endpoint, maxResponseBytes)
 	}
 	if !json.Valid(b) {
-		return fmt.Errorf("request to Ahrefs %s returned a non-JSON response; check for a login or protection page in Chrome", endpoint)
+		return fmt.Errorf("request to Ahrefs %s returned a non-JSON response; check for a login or protection page in Ardia", endpoint)
 	}
 	// Some web queries return bare objects/arrays, others an OCaml result tuple.
 	if strings.HasPrefix(strings.TrimSpace(string(b)), "[") {
@@ -96,7 +96,7 @@ func (c *Client) read(req *http.Request, endpoint string, output any) error {
 				if len(parts) == 2 && json.Unmarshal(parts[1], &code) == nil && code == "SeDomainIsNotVerified" {
 					return fmt.Errorf("request to Ahrefs %s: domain is not verified; this account requires domain ownership or a plan with competitor access", endpoint)
 				}
-				return fmt.Errorf("request to Ahrefs %s returned an API error or unsupported result; check the signed-in Chrome session", endpoint)
+				return fmt.Errorf("request to Ahrefs %s returned an API error or unsupported result; check the signed-in Ardia session", endpoint)
 			}
 			b = parts[1]
 		}

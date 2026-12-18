@@ -13,9 +13,14 @@ import (
 	"time"
 )
 
-func TestExpiredSnapshotResyncsSelectedChromeAccount(t *testing.T) {
-	// SweetCookie's documented override prevents any real Keychain access.
-	t.Setenv("GOOKIE_CHROME_SAFE_STORAGE_PASSWORD", "synthetic-test-key")
+func TestExpiredSnapshotResyncsSelectedArdiaAccount(t *testing.T) {
+	// A fake security(1) answers the Ardia Safe Storage lookup, so the test
+	// never touches the real Keychain.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "security"), []byte("#!/bin/sh\necho synthetic-test-key\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, tc := range []struct {
 		name, browserUser string
 		browserExpired    bool

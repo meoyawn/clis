@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -55,24 +56,24 @@ func SessionPath() (string, error) {
 	return filepath.Join(dir, "ahrefs", "session.json"), nil
 }
 
-// Only this explicit operation accesses Chrome or SweetCookie.
+// Only this explicit operation accesses Ardia or SweetCookie.
 func ImportSession(ctx context.Context, path, profile, cookieFile string) (AuthStatus, error) {
 	if profile == "" {
-		return AuthStatus{}, fmt.Errorf("invalid Chrome profile %q; select a profile with --browser-profile", profile)
+		return AuthStatus{}, fmt.Errorf("invalid Ardia profile %q; select a profile with --browser-profile", profile)
 	}
 	opts := sweetcookie.Options{
 		URL: Origin + "/v4/saProjects", Names: slices.Clone(cookieNames),
-		Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome},
-		Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile},
+		Browsers: []sweetcookie.Browser{ardia.Browser},
+		Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile},
 		Mode:     sweetcookie.ModeFirst, Timeout: 15 * time.Second,
 	}
 	if cookieFile != "" {
 		opts.Browsers = []sweetcookie.Browser{sweetcookie.BrowserInline}
 		opts.Inline = sweetcookie.InlineCookies{File: cookieFile}
 	}
-	result, err := sweetcookie.Get(ctx, opts)
+	result, err := ardia.Get(ctx, opts)
 	if err != nil {
-		return AuthStatus{}, fmt.Errorf("read Ahrefs cookies through SweetCookie; check Chrome profile %q and OS Keychain access", profile)
+		return AuthStatus{}, fmt.Errorf("read Ahrefs cookies through SweetCookie; check Ardia profile %q and OS Keychain access", profile)
 	}
 	s := session{Profile: profile, ImportedAt: time.Now().UTC()}
 	for _, c := range result.Cookies {
@@ -86,7 +87,7 @@ func ImportSession(ctx context.Context, path, profile, cookieFile string) (AuthS
 	}
 	status := statusFor(path, s)
 	if !status.SessionAvailable {
-		return AuthStatus{}, fmt.Errorf("no usable Ahrefs session in Chrome profile %q; sign in to %s in that profile", profile, Origin)
+		return AuthStatus{}, fmt.Errorf("no usable Ahrefs session in Ardia profile %q; sign in to %s in that profile", profile, Origin)
 	}
 	if err := ctx.Err(); err != nil {
 		return AuthStatus{}, err
@@ -209,7 +210,7 @@ func saveSession(path string, s session) error {
 	return nil
 }
 
-// SessionStatus is local and never opens Chrome, Keychain, or a network connection.
+// SessionStatus is local and never opens Ardia, Keychain, or a network connection.
 func SessionStatus(path string) (AuthStatus, error) {
 	s, err := loadSession(path)
 	if errors.Is(err, os.ErrNotExist) {

@@ -30,7 +30,7 @@ type Client struct {
 
 func NewClient(client *http.Client, headers http.Header) (*Client, error) {
 	if headers == nil || headers.Get("Authorization") == "" {
-		return nil, fmt.Errorf("no Levels.fyi authorization: import the selected Chrome session")
+		return nil, fmt.Errorf("no Levels.fyi authorization: import the selected Ardia session")
 	}
 	return &Client{client, headers.Clone()}, nil
 }
@@ -51,7 +51,7 @@ func Authorize(s *Session) error {
 	const prefix = "CognitoIdentityServiceProvider.76of0ich18hd8uehju7fniv2u1."
 	user := authUser(s)
 	if user == "" {
-		return fmt.Errorf("selected Chrome profile has no active Levels.fyi Cognito account")
+		return fmt.Errorf("selected Ardia profile has no active Levels.fyi Cognito account")
 	}
 	var token string
 	for _, c := range s.Cookies {
@@ -61,20 +61,20 @@ func Authorize(s *Session) error {
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return fmt.Errorf("selected Chrome account has no valid idToken; sign in there and import again")
+		return fmt.Errorf("selected Ardia account has no valid idToken; sign in there and import again")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return fmt.Errorf("invalid Chrome idToken")
+		return fmt.Errorf("invalid Ardia idToken")
 	}
 	var claims struct {
 		Exp int64 `json:"exp"`
 	}
 	if json.Unmarshal(payload, &claims) != nil || claims.Exp <= 0 {
-		return fmt.Errorf("chrome idToken has invalid expiry metadata; sign in there and import again")
+		return fmt.Errorf("selected Ardia idToken has invalid expiry metadata; sign in there and import again")
 	}
 	if claims.Exp <= time.Now().Unix() {
-		return fmt.Errorf("%w; open Levels.fyi in the selected Chrome profile to renew its session", errExpiredToken)
+		return fmt.Errorf("%w; open Levels.fyi in the selected Ardia profile to renew its session", errExpiredToken)
 	}
 	if s.Headers == nil {
 		s.Headers = http.Header{}

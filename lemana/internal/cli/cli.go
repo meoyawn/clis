@@ -21,7 +21,7 @@ Usage:
   lemana search QUERY [--include-filters] [--filter KEY=VALUE]...
   lemana list CATEGORY_PATH_OR_URL [--include-filters] [--filter KEY=VALUE]...
   lemana details PRODUCT_URL [--availability]
-  lemana auth import [--browser chrome] [--browser-profile Default]
+  lemana auth import [--browser ardia] [--browser-profile Default]
   lemana auth status
 
 Options:
@@ -58,8 +58,9 @@ When it is missing or stale, or a request hits a protection page or HTTP
 with a fresh in-memory session, lets the site's own check run there (at most
 30s), saves the renewed cookie and retries once. No browser is opened and the
 web view writes nothing to disk. Only protection/region cookies are saved,
-with owner-only permissions. auth import optionally seeds them from Chrome
-with sweetcookie; import/status are local and make no HTTP requests.
+with owner-only permissions. auth import optionally seeds them from an Ardia
+profile directory (macOS only) with sweetcookie; import/status are local and
+make no HTTP requests.
 `
 
 type repeated []string
@@ -108,8 +109,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, renewCook
 	}
 	var profile, browser string
 	if command == "auth" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile name or path")
-		fs.StringVar(&browser, "browser", "chrome", "Chrome only")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory name or path")
+		fs.StringVar(&browser, "browser", "ardia", "Ardia only")
 	}
 	if err := parseOptions(fs, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -160,8 +161,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, renewCook
 	if command == "auth" {
 		ctx, cancel := context.WithTimeout(ctx, *timeout)
 		defer cancel()
-		if browser != "chrome" {
-			return fmt.Errorf("browser %q is unsupported; use chrome", browser)
+		if browser != "ardia" {
+			return fmt.Errorf("browser %q is unsupported; use ardia", browser)
 		}
 		if fs.Arg(0) == "import" {
 			status, err := service.ImportSession(ctx, *sessionPath, profile, *ua)

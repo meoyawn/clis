@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -28,7 +29,7 @@ type Session struct {
 
 func ChromeHeaders(ctx context.Context) (http.Header, error) {
 	if runtime.GOOS != "darwin" {
-		return nil, fmt.Errorf("automatic Chrome headers require macOS; supply auth login --headers-file from the selected Chrome session")
+		return nil, fmt.Errorf("automatic Chrome headers require macOS; supply auth login --headers-file from the selected Ardia session")
 	}
 	data, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString").Output()
 	if err != nil {
@@ -48,7 +49,7 @@ func ChromeHeaders(ctx context.Context) (http.Header, error) {
 
 func ImportSession(ctx context.Context, profile, headersFile string) (*Session, error) {
 	if strings.TrimSpace(profile) == "" {
-		return nil, fmt.Errorf("invalid Chrome profile %q", profile)
+		return nil, fmt.Errorf("invalid Ardia profile %q", profile)
 	}
 	var headers http.Header
 	var err error
@@ -80,18 +81,18 @@ func ImportSession(ctx context.Context, profile, headersFile string) (*Session, 
 		return nil, err
 	}
 	if headers.Get("User-Agent") == "" {
-		return nil, fmt.Errorf("headers file must include the selected Chrome User-Agent")
+		return nil, fmt.Errorf("headers file must include the selected Ardia User-Agent")
 	}
 	return importSession(ctx, profile, headers)
 }
 
 func importSession(ctx context.Context, profile string, headers http.Header) (*Session, error) {
 	if strings.TrimSpace(profile) == "" {
-		return nil, fmt.Errorf("invalid Chrome profile %q; run auth login to select it explicitly", profile)
+		return nil, fmt.Errorf("invalid Ardia profile %q; run auth login to select it explicitly", profile)
 	}
-	result, err := sweetcookie.Get(ctx, sweetcookie.Options{URL: Origin + "/", Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome}, Profiles: map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile}, Timeout: 15 * time.Second})
+	result, err := ardia.Get(ctx, sweetcookie.Options{URL: Origin + "/", Browsers: []sweetcookie.Browser{ardia.Browser}, Profiles: map[sweetcookie.Browser]string{ardia.Browser: profile}, Timeout: 15 * time.Second})
 	if err != nil {
-		return nil, fmt.Errorf("read selected Chrome cookies with SweetCookie: %w", err)
+		return nil, fmt.Errorf("read selected Ardia cookies with SweetCookie: %w", err)
 	}
 	s := &Session{Profile: profile, ImportedAt: time.Now().UTC(), Headers: headers.Clone()}
 	for _, c := range result.Cookies {
@@ -108,7 +109,7 @@ func importSession(ctx context.Context, profile string, headers http.Header) (*S
 		s.Cookies = append(s.Cookies, cookie)
 	}
 	if len(s.Cookies) == 0 {
-		return nil, fmt.Errorf("no Levels.fyi cookies in Chrome profile %q; sign in there before importing", profile)
+		return nil, fmt.Errorf("no Levels.fyi cookies in Ardia profile %q; sign in there before importing", profile)
 	}
 	if err := Authorize(s); err != nil {
 		return nil, err
@@ -170,13 +171,13 @@ func LoadAuthorizedSession(ctx context.Context, path string) (*Session, error) {
 	// This does not renew tokens over the network or retry a rejected request.
 	fresh, err := importSession(ctx, s.Profile, s.Headers)
 	if err != nil {
-		return nil, fmt.Errorf("saved token expired and Chrome profile %q is not ready: %w; no API request sent", s.Profile, err)
+		return nil, fmt.Errorf("saved token expired and Ardia profile %q is not ready: %w; no API request sent", s.Profile, err)
 	}
 	if authUser(fresh) != authUser(s) {
-		return nil, fmt.Errorf("account changed in Chrome profile %q; run auth login to select it explicitly; no API request sent", s.Profile)
+		return nil, fmt.Errorf("account changed in Ardia profile %q; run auth login to select it explicitly; no API request sent", s.Profile)
 	}
 	if err = SaveSession(path, fresh); err != nil {
-		return nil, fmt.Errorf("save resynced Chrome credentials: %w", err)
+		return nil, fmt.Errorf("save resynced Ardia credentials: %w", err)
 	}
 	return fresh, nil
 }

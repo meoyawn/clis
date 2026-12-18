@@ -164,7 +164,7 @@ func (store AuthStore) save(ctx context.Context, record *authRecord) error {
 func (store AuthStore) Status() (*AuthStatus, error) {
 	record, err := store.load()
 	if errors.Is(err, os.ErrNotExist) {
-		return &AuthStatus{Store: store.Path, CookieNames: []string{}, Warnings: []string{"No saved cookies; run go run . auth import --browser chrome (or your browser)."}}, nil
+		return &AuthStatus{Store: store.Path, CookieNames: []string{}, Warnings: []string{"No saved cookies; run go run . auth import --browser ardia (or your browser)."}}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func (store AuthStore) cookiesFor(target *url.URL) ([]*http.Cookie, error) {
 	}
 	record, err := store.load()
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no saved Ozon cookies; run go run . auth import --browser chrome (or your browser)")
+		return nil, fmt.Errorf("no saved Ozon cookies; run go run . auth import --browser ardia (or your browser)")
 	}
 	if err != nil {
 		return nil, err

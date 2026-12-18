@@ -1,6 +1,6 @@
 # Ahrefs
 
-Read Ahrefs Site Audit and Site Explorer through the signed-in Chrome account using SweetCookie.
+Read Ahrefs Site Audit and Site Explorer through the signed-in Ardia account using SweetCookie.
 Run from the workspace root:
 
 ```sh
@@ -34,13 +34,15 @@ lists remain arrays, null stays null, and numeric zero and false stay intact.
 Open Graph attributes and values align by index and include the entire lists.
 The command's `--timeout` covers every request, including pagination.
 
-`auth import` selects Chrome's `Default` profile unless `--browser-profile` is
-supplied. It uses SweetCookie to save only Ahrefs session and protection cookies
-to an owner-only jar in the OS config directory under `ahrefs/session.json`.
+`auth import` reads Ardia's `Default` profile directory unless `--browser-profile`
+names another directory or an absolute path; Ardia import is macOS-only. It uses
+SweetCookie, through the workspace's shared `ardia` module, to save only Ahrefs
+session and protection cookies to an owner-only jar in the OS config directory
+under `ahrefs/session.json`.
 `auth import --cookies-file` is an explicit SweetCookie JSON fallback.
 `--session-file` overrides the jar location for any command.
 
-Workflow commands and `auth status` read this jar directly, without Chrome or
+Workflow commands and `auth status` read this jar directly, without Ardia or
 Keychain access. Status only reports local cookie availability, not validity
 with Ahrefs. Cookie values are never included in output. Sign in manually and
 run `auth import` again when the session expires; workflow commands never

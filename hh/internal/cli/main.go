@@ -18,12 +18,12 @@ import (
 	hh "github.com/meoyawn/clis/hh/internal/service"
 )
 
-const help = `hh — hh.ru through the signed-in Chrome account (sweetcookie)
+const help = `hh — hh.ru through the signed-in Ardia account (sweetcookie)
 
 Usage: hh [--profile Default] [--base-url https://kazan.hh.ru] COMMAND
 
   mcp serve [--interval 15s]
-      Serve read-only MCP Events over stdio using the selected Chrome account.
+      Serve read-only MCP Events over stdio using the selected Ardia account.
       events/list advertises hh.chat.reply with poll delivery. Pass chat_id as
       a numeric ID or HTTPS hh.ru/chat/ID URL to events/poll. A null cursor starts
       from now; retain the returned cursor for subsequent polls and restarts.
@@ -123,7 +123,7 @@ Usage: hh [--profile Default] [--base-url https://kazan.hh.ru] COMMAND
       --messages reads this exact application's visible chat history through
       GET only, without marking messages read. has_more reports older messages.
   application letter VACANCY --resume HASH [--har FILE] [--output FILE]
-      Read current cover-letter text from the live chat, using the same Chrome
+      Read current cover-letter text from the live chat, using the same Ardia
       profile at chatik.hh.ru. Verify chat, applicant, topic, vacancy, public
       resume hash and the message's RESPONSE_LETTER resources. GET only.
       --har additionally compares the recorded send text with live text, allowing
@@ -287,11 +287,12 @@ Patch fields supported by the recorded native resume endpoint:
   Respect the human's gross/net decision; never invent expectations.
 
 Global options (before COMMAND):
-  --profile NAME       Chrome profile directory/name; default Default.
+  --profile NAME       Ardia profile directory name or absolute path; default
+                       Default. Ardia import is macOS-only.
   --base-url URL       HTTPS hh.ru origin; default https://kazan.hh.ru.
   --cookies-file FILE  Explicit cookie JSON through sweetcookie, instead of
-                       reading Chrome. Cookies are never printed or persisted.
-  --headers-file FILE  Non-secret headers captured from the same Chrome session.
+                       reading Ardia. Cookies are never printed or persisted.
+  --headers-file FILE  Non-secret headers captured from the same Ardia session.
                        User-Agent/client hints are used unchanged; Referer sets
                        the application page context. Cookies/CSRF are rejected.
                        Without this file, use the installed Chrome's version;
@@ -330,10 +331,10 @@ func Main() {
 func run(ctx context.Context, args []string) error {
 	global := flag.NewFlagSet("hh", flag.ContinueOnError)
 	global.SetOutput(os.Stderr)
-	profile := global.String("profile", "Default", "Chrome profile")
+	profile := global.String("profile", "Default", "Ardia profile directory")
 	baseText := global.String("base-url", "https://kazan.hh.ru", "HH origin")
 	cookies := global.String("cookies-file", "", "inline cookie JSON file")
-	headersFile := global.String("headers-file", "", "captured non-secret Chrome headers")
+	headersFile := global.String("headers-file", "", "captured non-secret Ardia session headers")
 	global.Usage = func() { fmt.Fprint(os.Stdout, help) }
 	if err := global.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

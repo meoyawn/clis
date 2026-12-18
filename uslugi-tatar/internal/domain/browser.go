@@ -23,9 +23,10 @@ const (
 	waterfoxBrowserValue  = "waterfox"
 	librewolfBrowserValue = "librewolf"
 	safariBrowserValue    = "safari"
+	ardiaBrowserValue     = "ardia"
 )
 
-var allowedBrowserValues = [...]string{chromeBrowserValue, chromiumBrowserValue, edgeBrowserValue, braveBrowserValue, vivaldiBrowserValue, operaBrowserValue, arcBrowserValue, heliumBrowserValue, diaBrowserValue, cometBrowserValue, atlasBrowserValue, whaleBrowserValue, firefoxBrowserValue, zenBrowserValue, floorpBrowserValue, waterfoxBrowserValue, librewolfBrowserValue, safariBrowserValue}
+var allowedBrowserValues = [...]string{chromeBrowserValue, chromiumBrowserValue, edgeBrowserValue, braveBrowserValue, vivaldiBrowserValue, operaBrowserValue, arcBrowserValue, heliumBrowserValue, diaBrowserValue, cometBrowserValue, atlasBrowserValue, whaleBrowserValue, firefoxBrowserValue, zenBrowserValue, floorpBrowserValue, waterfoxBrowserValue, librewolfBrowserValue, safariBrowserValue, ardiaBrowserValue}
 
 func ChromeBrowser() Browser    { return Browser{chromeBrowserValue} }
 func ChromiumBrowser() Browser  { return Browser{chromiumBrowserValue} }
@@ -45,6 +46,7 @@ func FloorpBrowser() Browser    { return Browser{floorpBrowserValue} }
 func WaterfoxBrowser() Browser  { return Browser{waterfoxBrowserValue} }
 func LibreWolfBrowser() Browser { return Browser{librewolfBrowserValue} }
 func SafariBrowser() Browser    { return Browser{safariBrowserValue} }
+func ArdiaBrowser() Browser     { return Browser{ardiaBrowserValue} }
 
 func NewBrowserFromValue(value string) (Browser, error) {
 	switch value {
@@ -84,6 +86,8 @@ func NewBrowserFromValue(value string) (Browser, error) {
 		return LibreWolfBrowser(), nil
 	case safariBrowserValue:
 		return SafariBrowser(), nil
+	case ardiaBrowserValue:
+		return ArdiaBrowser(), nil
 	}
 	return Browser{}, fmt.Errorf("invalid browser %q; allowed values: %v", value, allowedBrowserValues)
 }

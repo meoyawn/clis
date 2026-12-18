@@ -15,7 +15,7 @@ Flags may precede or follow positional arguments.
 
 ## Session and city
 
-The site is behind Qrator; cookie-free requests get HTTP 401. `auth login` shows the storefront in the CLI's own window (egoist/mygo: WKWebView, WebView2 or WebKitGTK) with a fresh in-memory session. A person completes any check, selects the city and closes the window. The CLI then saves only the anonymous `qrator_*` protection cookies, the `current_path`/`city_path` city cookies and `lang`, with that engine's User-Agent, outside the checkout with mode 0600. Account (`auth_*`), cart, phone and analytics cookies are never saved. `auth import` reads the same cookies from an existing Chrome profile through steipete/sweetcookie instead.
+The site is behind Qrator; cookie-free requests get HTTP 401. `auth login` shows the storefront in the CLI's own window (egoist/mygo: WKWebView, WebView2 or WebKitGTK) with a fresh in-memory session. A person completes any check, selects the city and closes the window. The CLI then saves only the anonymous `qrator_*` protection cookies, the `current_path`/`city_path` city cookies and `lang`, with that engine's User-Agent, outside the checkout with mode 0600. Account (`auth_*`), cart, phone and analytics cookies are never saved. `auth import` reads the same cookies from an existing Ardia profile directory (`--browser-profile`, default `Default`) through steipete/sweetcookie and the workspace's shared `ardia` module instead; Ardia import is macOS-only.
 
 No command opens a browser, and only `auth login` opens a window. When the saved `qrator_jsid2` cookie is missing or expired, or a request hits a protection response, the command exits without retrying. Run `auth login` and rerun it.
 

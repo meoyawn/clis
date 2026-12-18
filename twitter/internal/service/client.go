@@ -172,19 +172,32 @@ func (c *Client) Bootstrap(ctx context.Context) (domain.Profile, error) {
 		return domain.Profile{}, err
 	}
 	if owner.ID != c.session.UserID() {
-		return domain.Profile{}, fmt.Errorf("signed-in bootstrap profile does not match selected Chrome cookie identity")
+		return domain.Profile{}, fmt.Errorf("signed-in bootstrap profile does not match selected Ardia cookie identity")
 	}
 	c.owner = owner
 	c.bootstrapDocument = string(data)
 	return owner, nil
 }
 
+// PrepareWriteMetadata prepares request signing and the CreateTweet mutation.
 func (c *Client) PrepareWriteMetadata(ctx context.Context) error {
+	if err := c.PrepareSigning(ctx); err != nil {
+		return err
+	}
+	if c.redesigned && c.operations[domain.CreateOperation().String()] == "" {
+		return c.prepareRedesignedCreate(ctx)
+	}
+	return nil
+}
+
+// PrepareSigning discovers the public client authorization and per-request
+// transaction signer without any mutation metadata.
+func (c *Client) PrepareSigning(ctx context.Context) error {
 	if c.transaction != nil {
 		return nil
 	}
 	if c.redesigned {
-		return c.prepareRedesignedWrites(ctx)
+		return c.prepareRedesignedSigning(ctx)
 	}
 	chunkURL, _, err := transaction.ChunkURL(c.bootstrapDocument)
 	if err != nil {

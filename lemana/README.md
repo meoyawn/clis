@@ -4,7 +4,7 @@ Read-only public catalog for https://kazan.lemanapro.ru/, with Kazan as the regi
 
 ```sh
 go run . --help
-go run . auth import --browser chrome --browser-profile Default
+go run . auth import --browser ardia --browser-profile Default
 go run . list /catalogue/kuhonnye-smesiteli/ --include-filters
 go run . search 'смеситель для кухни' --limit 10
 go run . details PRODUCT_URL
@@ -14,7 +14,7 @@ Flags may precede or follow positional arguments. `--filter KEY=VALUE` repeats v
 
 The site was inspected through Chrome on 2026-10-27. Cookie-free requests, including ChatGPT-User, were rejected: every request needs the qrator protection cookie `qrator_jsid2`, which lives about 16 minutes. When the saved cookie is missing or stale, or a request hits a protection response (including challenge HTML with status 200 and HTTP 401/403/429), the command loads the storefront in a hidden system web view ([mygo](https://github.com/egoist/mygo): WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux) with a fresh in-memory session. The protection service's own script runs there unmodified; the CLI never computes the check. The challenge reloads the page by script, which reports no navigation start, so once `qrator_jsid2` exists the web view loads the storefront once more and accepts the cookie when that page finishes. The CLI then copies only `qrator_*` cookies into the session file, keeps the region cookies, and retries the command once, within 30 seconds for the web view. This takes a few seconds, works under `go run`, never opens a browser and writes nothing from the web view to disk.
 
-`auth import` is optional: it seeds the session from the existing Chrome profile with steipete/sweetcookie, reading only anonymous protection and city cookies and storing them outside the checkout with mode 0600. Import/status make no HTTP requests.
+`auth import` is optional: it seeds the session from an existing Ardia profile (macOS only; `--browser-profile` names an Ardia profile directory, default `Default`, or an absolute path) with steipete/sweetcookie, reading only anonymous protection and city cookies and storing them outside the checkout with mode 0600. Import/status make no HTTP requests.
 
 `list`/`search` make one GET and decode the JSON embedded in the server-rendered page. This already includes filter definitions, prices, delivery dates, characteristics, photos and ratings. It avoids the browser's separate `hybrid/v1/products:search`, `products-data:search` and `products-media:search` calls. The generic SEO JSON-LD rating is deliberately ignored.
 

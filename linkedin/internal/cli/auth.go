@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 )
 
@@ -123,7 +124,7 @@ func importSession(ctx context.Context, browsers []sweetcookie.Browser, profile,
 		if err := ctx.Err(); err != nil {
 			return session{}, warnings, err
 		}
-		result, err := sweetcookie.Get(ctx, sweetcookie.Options{
+		result, err := ardia.Get(ctx, sweetcookie.Options{
 			URL:   "https://www.linkedin.com/voyager/api/graphql",
 			Names: []string{"li_at", "JSESSIONID"}, Browsers: []sweetcookie.Browser{browser},
 			Profiles: map[sweetcookie.Browser]string{browser: profile},
@@ -131,6 +132,12 @@ func importSession(ctx context.Context, browsers []sweetcookie.Browser, profile,
 			Timeout: 5 * time.Second,
 		})
 		warnings = append(warnings, result.Warnings...)
+		if err != nil && browser == ardia.Browser && len(browsers) > 1 {
+			// In auto mode an unavailable Ardia is a warning, as sweetcookie
+			// reports its own unavailable browsers.
+			warnings = append(warnings, err.Error())
+			continue
+		}
 		if err != nil {
 			return session{}, warnings, fmt.Errorf("read LinkedIn cookies with SweetCookie: %w", err)
 		}
@@ -145,7 +152,8 @@ func importSession(ctx context.Context, browsers []sweetcookie.Browser, profile,
 			key := sourceKey{source: cookie.Source, container: cookie.Container.ID}
 			s := groups[key]
 			if s == nil {
-				s = &session{Source: string(cookie.Source.Browser), Profile: cookie.Source.Profile, ImportedAt: time.Now().UTC()}
+				// The requested browser, not cookie.Source.Browser: Ardia is read as Chromium.
+				s = &session{Source: string(browser), Profile: cookie.Source.Profile, ImportedAt: time.Now().UTC()}
 				groups[key] = s
 				order = append(order, key)
 			}

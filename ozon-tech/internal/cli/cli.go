@@ -13,7 +13,7 @@ import (
 	"github.com/meoyawn/clis/ozon-tech/internal/service"
 )
 
-const help = `ozon-tech: public Ozon Tech vacancy catalog using imported Chrome cookies.
+const help = `ozon-tech: public Ozon Tech vacancy catalog using imported Ardia cookies.
 
   auth import [--browser-profile Default] [--cookies-file FILE]
   auth status [--check]
@@ -27,9 +27,10 @@ reported total and unique IDs, and emits JSON only after the complete fetch.
 --details includes every full description. Empty work_formats from the source
 remain empty, including when the site returns them for a work-format filter.
 auth status reads only the saved cookie jar; --check also tests live API access.
-Only auth import reads Chrome/Keychain. Open ozon.tech in Chrome first, then
-import again if the API returns an antibot challenge. Cookies stay in the OS
-config directory, never in JSON output. This CLI does not submit applications.
+Only auth import reads Ardia/Keychain (macOS only); --browser-profile names an
+Ardia profile directory. Open ozon.tech in Ardia first, then import again if
+the API returns an antibot challenge. Cookies stay in the OS config directory,
+never in JSON output. This CLI does not submit applications.
 `
 
 func Run(ctx context.Context, args []string, stdout io.Writer) error {
@@ -56,7 +57,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 	concurrency := 4
 	switch command {
 	case "auth import":
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory")
 		fs.StringVar(&cookieFile, "cookies-file", "", "SweetCookie inline file")
 	case "auth status":
 		fs.BoolVar(&check, "check", false, "test live API access")

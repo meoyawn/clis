@@ -1,11 +1,12 @@
 module github.com/meoyawn/clis/santehnika
 
-go 1.27.2
+go 1.27.3
 
 require (
 	github.com/PuerkitoBio/goquery v1.13.0
 	github.com/bogdanfinn/fhttp v0.7.1
 	github.com/bogdanfinn/tls-client v1.17.1
+	github.com/meoyawn/clis/ardia v0.0.0-00010101000000-000000000000
 	github.com/steipete/sweetcookie v0.0.3-0.20260904115244-64af0d18fa76
 )
 
@@ -39,3 +40,5 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.58.0 // indirect
 )
+
+replace github.com/meoyawn/clis/ardia => ../ardia

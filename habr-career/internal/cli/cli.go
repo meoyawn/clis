@@ -51,7 +51,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	var send, apply bool
 	var classification service.ExperienceClassification
 	if command == "auth import" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory name or absolute path")
 		fs.StringVar(&cookies, "cookies-file", "", "SweetCookie inline cookie file")
 	}
 	if strings.HasPrefix(command, "application ") && command != "application submit" && command != "application verify" {

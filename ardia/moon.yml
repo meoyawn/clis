@@ -1,0 +1,11 @@
+language: go
+layer: library
+
+tasks:
+  # A library has no binary; compile every package instead.
+  build:
+    command: ['go', 'build', './...']
+    options:
+      mergeArgs: replace
+      mergeOutputs: replace
+    outputs: []

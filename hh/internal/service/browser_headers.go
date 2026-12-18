@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// BrowserHeaders imports non-secret headers captured from the selected Chrome
+// BrowserHeaders imports non-secret headers captured from the selected Ardia
 // session. Cookies and CSRF stay in the live jar, never in this snapshot.
 func BrowserHeaders(path string) (http.Header, error) {
 	headers := make(http.Header)
@@ -42,7 +42,7 @@ func BrowserHeaders(path string) (http.Header, error) {
 		}
 	}
 	if headers.Get("User-Agent") == "" {
-		return nil, fmt.Errorf("browser headers file requires User-Agent from the selected Chrome session")
+		return nil, fmt.Errorf("browser headers file requires User-Agent from the selected Ardia session")
 	}
 	if referer := headers.Get("Referer"); referer != "" {
 		page, err := url.Parse(referer)
@@ -55,7 +55,7 @@ func BrowserHeaders(path string) (http.Header, error) {
 
 func installedChromeUserAgent(ctx context.Context) (string, error) {
 	if runtime.GOOS != "darwin" {
-		return "", fmt.Errorf("automatic Chrome version detection requires macOS; provide --headers-file from the selected Chrome session")
+		return "", fmt.Errorf("automatic Chrome version detection requires macOS; provide --headers-file from the selected Ardia session")
 	}
 	data, err := exec.CommandContext(ctx, "/usr/bin/defaults", "read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString").Output()
 	if err != nil {

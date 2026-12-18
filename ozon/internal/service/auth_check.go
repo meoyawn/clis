@@ -164,7 +164,7 @@ func (c *Client) AuthStatus(ctx context.Context, opt RequestOptions) (*AuthStatu
 		return nil, err
 	}
 	if !s.Imported {
-		err = fmt.Errorf("no saved Ozon session; run go run . auth import --browser chrome")
+		err = fmt.Errorf("no saved Ozon session; run go run . auth import --browser ardia")
 		s.Error = err.Error()
 		return s, err
 	}

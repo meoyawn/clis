@@ -110,6 +110,51 @@ func TestKeywordSearchStopsBatchWithoutPartialResults(t *testing.T) {
 	}
 }
 
+// Out-of-network members can appear as anonymized cards linking only to the
+// home page. They are skipped; any other card without a profile link still fails.
+func TestKeywordSearchSkipsOnlyAnonymizedMembers(t *testing.T) {
+	const second = `<div role="listitem"><a href="https://www.linkedin.com/in/second-mutual/`
+	card := func(name string) string {
+		return `<div role="listitem"><div><a href="https://www.linkedin.com/"><div><p>` + name + `</p><div><p><span>Partnerships Manager at Example</span></p></div><div><p><span>Example City</span></p></div></div></a></div></div>`
+	}
+	for _, tc := range []struct {
+		name, card, want string
+	}{
+		{"anonymized member", card("LinkedIn Member"), ""},
+		{"named card without profile link", card("Named Person"), "structure has changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			page := keywordSearchFixture(t, "example")
+			if !strings.Contains(page, second) {
+				t.Fatal("fixture no longer has the second result card")
+			}
+			page = strings.Replace(page, second, tc.card+second, 1)
+			client := linkedinClient{http: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return jsonResponse([]byte(page)), nil
+			})}}
+			result, _, err := client.searchKeywords(context.Background(), []string{"example"}, 10)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || len(result.Searches) != 0 {
+					t.Fatalf("unlinked card accepted: %+v, %v", result, err)
+				}
+				return
+			}
+			if err != nil || len(result.Searches) != 1 {
+				t.Fatalf("anonymized card broke the search: %+v, %v", result, err)
+			}
+			for _, p := range result.Searches[0].People {
+				if p.Name == "LinkedIn Member" || p.URL == "" {
+					t.Fatalf("anonymized card returned as a person: %+v", p)
+				}
+			}
+			if got := result.Searches[0].People; len(got) < 2 || got[0].Name != "First Mutual" || got[1].Name != "Second Mutual" {
+				t.Fatalf("real results lost or reordered: %+v", got)
+			}
+		})
+	}
+}
+
 // Only LinkedIn's explicit visible empty state distinguishes zero matches from
 // a changed or restricted page; a hidden alternative must not certify zero.
 func TestKeywordSearchRecognizesExplicitEmptyState(t *testing.T) {

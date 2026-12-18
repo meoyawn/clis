@@ -11,6 +11,8 @@ implicitInputs:
   - '/.tools/go.sum'
   - '/.moon/toolchains.yml'
   - '/.golangci.yml'
+  # Every CLI imports browser cookies through the shared Ardia module.
+  - '/ardia/**/*.go'
 
 tasks:
   build:

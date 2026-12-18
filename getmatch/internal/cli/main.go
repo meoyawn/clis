@@ -41,10 +41,11 @@ Usage: getmatch [--anonymous] COMMAND [OPTIONS]
       Salary amounts are monthly RUB; annual bonus is separate. Tax basis and
       hours are unknown. Stats/bonus/top-company scope may exceed chart filters;
       chart percentiles and sample_size use only the selected histogram.
-  auth login [--browser chrome] [--profile Default] [--headers-file FILE]
-      Import one real Chrome profile with SweetCookie. Save session mode 0600.
-      Optional file: safe User-Agent/Accept-Language/Sec-CH-UA headers captured
-      from that same session; otherwise derive UA from installed macOS Chrome.
+  auth login [--browser ardia] [--profile Default] [--headers-file FILE]
+      Import one Ardia profile (directory name or absolute path; macOS only)
+      with SweetCookie. Save session mode 0600. Optional file: safe
+      User-Agent/Accept-Language/Sec-CH-UA headers captured from that same
+      session; otherwise derive UA from installed macOS Chrome.
   auth status
       Local cookie presence/expiry metadata only; never print credentials.
   vacancies search [--specialization SLUG ...] [--skill NAME ...]
@@ -188,8 +189,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	var role string
 	var hours float64
 	if args[0] == "auth" && args[1] == "login" {
-		flags.StringVar(&profile, "profile", "Default", "Chrome profile")
-		flags.StringVar(&browser, "browser", "chrome", "browser")
+		flags.StringVar(&profile, "profile", "Default", "Ardia profile directory")
+		flags.StringVar(&browser, "browser", "ardia", "browser")
 		flags.StringVar(&headersFile, "headers-file", "", "safe native browser headers")
 	} else if args[0] == "salaries" {
 		flags.BoolVar(&refresh, "refresh", false, "refresh public catalog")
@@ -265,8 +266,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	path := filepath.Join(dir, "session.json")
 	if args[0] == "auth" {
 		if args[1] == "login" {
-			if browser != "chrome" {
-				return fmt.Errorf("unsupported browser %q: use chrome", browser)
+			if browser != "ardia" {
+				return fmt.Errorf("unsupported browser %q: use ardia", browser)
 			}
 			s, err := service.ImportSession(ctx, profile, headersFile)
 			if err != nil {

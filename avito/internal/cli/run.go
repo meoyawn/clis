@@ -12,12 +12,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/meoyawn/clis/ardia"
 	avito "github.com/meoyawn/clis/avito/internal/service"
-	"github.com/steipete/sweetcookie"
 )
 
 const usage = `Usage:
-  avito auth import --browser chrome [--browser-profile PROFILE] [--json]
+  avito auth import --browser ardia [--browser-profile PROFILE] [--json]
   avito auth status [--json]
   avito config
   avito config set <key> <value>
@@ -26,10 +26,12 @@ const usage = `Usage:
   avito search [query] [--category-id ID] [--filter KEY=VALUE] [--sort VALUE] [--page N] [--limit N]
   avito show <id-or-url>
 
-Auth import supports chrome, firefox, brave, edge, and safari. Auth commands
-check your sign-in with Avito and show the current account. Use --json for
-diagnostics or scripts. Failed checks exit nonzero; failed imports keep the
-previous saved session. Search/filters/show use the saved cookies. Request flags:
+Auth import supports chrome, firefox, brave, edge, safari, and ardia (macOS
+only; --browser-profile names an Ardia profile directory, default Default).
+Auth commands check your sign-in with Avito and show the current account. Use
+--json for diagnostics or scripts. Failed checks exit nonzero; failed imports
+keep the previous saved session. Search/filters/show use the saved cookies.
+Request flags:
   --timeout 60s
   --user-agent TEXT
 
@@ -108,7 +110,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		httpClient := avito.NewHTTPClient()
 		client, err := avito.NewClient(httpClient, auth)
-		return dependencies{client: client, index: index, locations: locations, readCookies: sweetcookie.Get, close: httpClient.CloseIdleConnections}, err
+		return dependencies{client: client, index: index, locations: locations, readCookies: ardia.Get, close: httpClient.CloseIdleConnections}, err
 	}, config)
 }
 
@@ -366,8 +368,8 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer, setup
 	userAgent := flags.String("user-agent", "", "HTTP User-Agent override")
 	jsonOutput := flags.Bool("json", false, "print authentication details as JSON")
 	if command == "import" {
-		flags.StringVar(&browserValue, "browser", "", "browser to import cookies from (required)")
-		flags.StringVar(&profile, "browser-profile", "", "browser profile name or directory")
+		flags.StringVar(&browserValue, "browser", "", "chrome, firefox, brave, edge, safari or ardia (required)")
+		flags.StringVar(&profile, "browser-profile", "", "browser profile name or directory (Ardia: profile directory, default Default)")
 	}
 	if err := parseOptions(flags, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -390,7 +392,7 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer, setup
 	var browser avito.Browser
 	if command == "import" {
 		if browserValue == "" {
-			return fmt.Errorf("auth import requires --browser, for example --browser chrome")
+			return fmt.Errorf("auth import requires --browser, for example --browser ardia")
 		}
 		var err error
 		browser, err = avito.NewBrowserFromValue(browserValue)

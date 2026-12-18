@@ -33,8 +33,8 @@ func TestHumanChallengePrintsRecoveryURLWithoutOpeningBrowser(t *testing.T) {
 	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("CLI launched a browser instead of handing off the recovery URL: %v", err)
 	}
-	if !strings.Contains(out.String(), "https://www.glassdoor.com/Salaries/index.htm") || !strings.Contains(out.String(), "Chrome") || !strings.Contains(out.String(), "auth login") {
-		t.Fatalf("missing Chrome recovery URL or session-import instructions: %s", out.String())
+	if !strings.Contains(out.String(), "https://www.glassdoor.com/Salaries/index.htm") || !strings.Contains(out.String(), "Ardia") || !strings.Contains(out.String(), "auth login") {
+		t.Fatalf("missing Ardia recovery URL or session-import instructions: %s", out.String())
 	}
 	for _, message := range []string{"HTTP 403; stopped", "HTTP 429; stopped"} {
 		out.Reset()

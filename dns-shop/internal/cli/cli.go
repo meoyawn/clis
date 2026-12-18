@@ -22,7 +22,7 @@ Usage:
   dns-shop search QUERY [--category ID] [--filter KEY=VALUE]... [--include-filters]
   dns-shop details PRODUCT_URL_OR_CODE
   dns-shop auth login
-  dns-shop auth import [--browser chrome] [--browser-profile Default]
+  dns-shop auth import [--browser ardia] [--browser-profile Default]
   dns-shop auth status
 
 Options:
@@ -71,10 +71,11 @@ view saved files locally. There is no image subcommand.
 Requests without a Qrator protection cookie are rejected. auth login shows the
 storefront in this CLI's own window with a fresh anonymous session; a person
 completes any check, selects the city and closes the window. --timeout does not
-limit it. auth import instead reads the cookies Chrome already holds. Only
-protection, city and language cookies are saved, with owner-only permissions;
-account, cart and analytics cookies are excluded. auth status and auth import
-make no HTTP requests. No command opens a browser. When the protection cookie
+limit it. auth import instead reads the cookies an Ardia profile directory
+(name or absolute path; macOS only) already holds. Only protection, city and
+language cookies are saved, with owner-only permissions; account, cart and
+analytics cookies are excluded. auth status and auth import make no HTTP
+requests. No command opens a browser. When the protection cookie
 is missing or expired, or a request hits a protection page or HTTP 401/403/429,
 the command exits without retrying; a person runs auth login, then reruns it.
 `
@@ -113,8 +114,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	var profile, browser string
 	if command == "auth" {
-		fs.StringVar(&profile, "browser-profile", "Default", "Chrome profile name or path")
-		fs.StringVar(&browser, "browser", "chrome", "Chrome only")
+		fs.StringVar(&profile, "browser-profile", "Default", "Ardia profile directory name or absolute path")
+		fs.StringVar(&browser, "browser", "ardia", "Ardia only")
 	}
 	if err := parseOptions(fs, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -165,8 +166,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		loginCtx := ctx
 		ctx, cancel := context.WithTimeout(ctx, *timeout)
 		defer cancel()
-		if browser != "chrome" {
-			return fmt.Errorf("browser %q is unsupported; use chrome", browser)
+		if browser != "ardia" {
+			return fmt.Errorf("browser %q is unsupported; use ardia", browser)
 		}
 		if fs.Arg(0) == "login" {
 			// The person decides how long the window stays open.

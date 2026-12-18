@@ -20,11 +20,11 @@ Usage:
                         [--filter KEY=VALUE]... [--sort ORDER]
                         [--page N] [--limit N]
   megastroy details CODE|URL
-  megastroy auth import [--browser chrome] [--browser-profile PROFILE]
+  megastroy auth import [--browser ardia] [--browser-profile PROFILE]
   megastroy auth status
 
 Examples:
-  megastroy auth import --browser chrome
+  megastroy auth import --browser ardia
   megastroy search полотенцесушитель --include-filters
   megastroy search полотенцесушитель --category 1102 --include-filters
   megastroy search полотенцесушитель --category 1102 --filter 'field79[]=Terminus'
@@ -48,11 +48,14 @@ All commands support --timeout 60s and --user-agent TEXT. JSON is the default;
 --json is accepted for compatibility. Options can precede/follow positional
 arguments; -- ends option parsing.
 
-auth import reads only anonymous DDoS-Guard cookies from your existing browser;
-import/status make no HTTP requests. On DDoS-Guard rejection, the CLI prints only
-the complete rejected URL to stderr and exits unsuccessfully. The human opens
-that URL in Chrome and completes the check; then run auth import for that same browser/profile
-and rerun your original command. The CLI does not launch a browser or retry.
+auth import reads only anonymous DDoS-Guard cookies from your existing browser
+(chrome, firefox, brave, edge, safari or ardia); import/status make no HTTP
+requests. ardia is macOS-only and its --browser-profile names an Ardia profile
+directory (default Default). On DDoS-Guard rejection, the CLI prints only the
+complete rejected URL to stderr and exits unsuccessfully. The human opens that
+URL in the imported browser and completes the check; then run auth import for
+that same browser/profile and rerun your original command. The CLI does not
+launch a browser or retry.
 `
 
 type repeated []string
@@ -141,7 +144,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(session.HTTPCookies(time.Now())) == 0 {
-		return fmt.Errorf("no usable saved DDoS-Guard cookies; run megastroy auth import --browser chrome")
+		return fmt.Errorf("no usable saved DDoS-Guard cookies; run megastroy auth import --browser ardia")
 	}
 	if *userAgent != "" {
 		session.UserAgent = *userAgent
@@ -185,8 +188,8 @@ func runAuth(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.Bool("json", false, "JSON output (default)")
 	var browserValue, profile string
 	if args[0] == "import" {
-		flags.StringVar(&browserValue, "browser", "chrome", "browser containing a cleared Megastroy session")
-		flags.StringVar(&profile, "browser-profile", "", "browser profile name, directory or cookie database path")
+		flags.StringVar(&browserValue, "browser", "ardia", "chrome, firefox, brave, edge, safari or ardia; must contain a cleared Megastroy session")
+		flags.StringVar(&profile, "browser-profile", "", "browser profile name, directory or cookie database path (Ardia: profile directory, default Default)")
 	}
 	if err := parseOptions(flags, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

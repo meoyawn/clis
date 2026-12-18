@@ -23,9 +23,10 @@ const help = `Glassdoor salary research, as JSON. Read-only native requests.
 
 Usage: glassdoor [--anonymous] COMMAND [OPTIONS]
 
-  auth login --headers-file FILE [--browser chrome] [--profile Default]
-      Import one Chrome profile with SweetCookie, session file mode 0600.
-      Required: safe native request headers from that running Chrome profile,
+  auth login --headers-file FILE [--browser ardia] [--profile Default]
+      Import one Ardia profile directory (name or absolute path; macOS only)
+      with SweetCookie, session file mode 0600.
+      Required: safe native request headers from that running Ardia profile,
       including User-Agent and client hints. The installed app version may
       differ from the running browser; never guess it. No network calls.
   auth status
@@ -73,12 +74,12 @@ Usage: glassdoor [--anonymous] COMMAND [OPTIONS]
       --location Worldwide is not a supported catalog value.
 
 Queries/catalogs are cached for 24h; salary estimates are fetched fresh.
-Default: saved Chrome session required. --anonymous is explicit, never a
+Default: saved Ardia session required. --anonymous is explicit, never a
 fallback after a block. Stop on 403/429, login or challenge; no automatic retry.
 An identified human-verification challenge prints a verification URL and exits
-unsuccessfully. The human opens that URL in Chrome and completes verification;
+unsuccessfully. The human opens that URL in Ardia and completes verification;
 then reimport the
-same Chrome profile with auth login --headers-file FILE, using fresh native
+same Ardia profile with auth login --headers-file FILE, using fresh native
 request headers from that session, and rerun the original command once.
 The CLI never launches a browser, solves a challenge, or retries a request.
 No salary/review/profile submissions and no telemetry mutations. No daemon:
@@ -100,7 +101,7 @@ func reportError(err error, out io.Writer) {
 		return
 	}
 	fmt.Fprintf(out, "Verification URL: %s\n", service.VerificationURL)
-	fmt.Fprintln(out, "Ask the human to open this URL in Chrome and complete verification. Capture safe native request headers from that running profile, then run go run . auth login --browser chrome --profile <the same profile> --headers-file <snapshot.json>, and rerun your original command once. No browser was launched and no request was retried.")
+	fmt.Fprintln(out, "Ask the human to open this URL in Ardia and complete verification. Capture safe native request headers from that running profile, then run go run . auth login --browser ardia --profile <the same profile> --headers-file <snapshot.json>, and rerun your original command once. No browser was launched and no request was retried.")
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -141,8 +142,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	var company, period string
 	var companyID, page int
 	if args[0] == "auth" && args[1] == "login" {
-		f.StringVar(&profile, "profile", "Default", "Chrome profile")
-		f.StringVar(&browser, "browser", "chrome", "browser")
+		f.StringVar(&profile, "profile", "Default", "Ardia profile directory name or absolute path")
+		f.StringVar(&browser, "browser", "ardia", "Ardia only")
 		f.StringVar(&headersFile, "headers-file", "", "safe native header snapshot")
 	}
 	if args[0] == "search" {
@@ -247,8 +248,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	sessionPath := filepath.Join(dir, "session.json")
 	if args[0] == "auth" {
 		if args[1] == "login" {
-			if browser != "chrome" {
-				return fmt.Errorf("unsupported browser %q: use chrome", browser)
+			if browser != "ardia" {
+				return fmt.Errorf("unsupported browser %q: use ardia", browser)
 			}
 			s, err := service.ImportSession(ctx, profile, headersFile)
 			if err != nil {
@@ -278,7 +279,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if !*anonymous {
 		session, err = service.LoadSession(sessionPath)
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("no saved Glassdoor session; run auth login --browser chrome before a network request")
+			return fmt.Errorf("no saved Glassdoor session; run auth login --browser ardia before a network request")
 		}
 		if err != nil {
 			return err

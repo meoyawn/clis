@@ -83,15 +83,15 @@ func (c *Client) request(ctx context.Context, path string, payload any, result a
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("Ozon Tech HTTP %d for %s; refresh Chrome and run auth import", resp.StatusCode, u.Path)
+			return fmt.Errorf("Ozon Tech HTTP %d for %s; refresh Ardia and run auth import", resp.StatusCode, u.Path)
 		}
 		if !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
-			return fmt.Errorf("Ozon Tech returned a non-JSON response for %s, possibly an antibot challenge; open the site in Chrome, then auth import", u.Path)
+			return fmt.Errorf("Ozon Tech returned a non-JSON response for %s, possibly an antibot challenge; open the site in Ardia, then auth import", u.Path)
 		}
 		if err := json.Unmarshal(b, result); err != nil {
 			return fmt.Errorf("invalid JSON response for %s", u.Path)
 		}
 		return nil
 	}
-	return fmt.Errorf("Ozon Tech redirect loop for %s; open the site in Chrome, then auth import", u.Path)
+	return fmt.Errorf("Ozon Tech redirect loop for %s; open the site in Ardia, then auth import", u.Path)
 }

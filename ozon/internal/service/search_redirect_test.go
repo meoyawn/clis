@@ -214,8 +214,9 @@ func TestSearchRedirectFormats(t *testing.T) {
 				}
 				p := fixturePage(t, "search")
 				p.PageInfo.URL = target
-				loggedIn := false
-				p.UserInfo.User.LoggedIn = &loggedIn
+				// Current anonymous pages omit isLoggedIn and expose this menu instead.
+				p.UserInfo.User.LoggedIn = nil
+				putWidget(t, p, "profileMenuAnonymous-123-default-1", object{})
 				body, err := json.Marshal(p)
 				if err != nil {
 					t.Fatal(err)

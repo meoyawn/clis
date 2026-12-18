@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/steipete/sweetcookie"
+	"github.com/meoyawn/clis/ardia"
 )
 
 // Main runs the command-line application.
@@ -179,8 +179,8 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		flags.SetOutput(stderr)
 		var usageErr error
 		flags.Usage = func() { usageErr = printCommandUsage(flags) }
-		browserName := flags.String("browser", "", "required: chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, safari")
-		profile := flags.String("browser-profile", "", "profile directory or cookie file; Chrome: copy Profile Path from chrome://version")
+		browserName := flags.String("browser", "", "required: ardia, chrome, chromium, edge, brave, vivaldi, opera, arc, helium, dia, comet, atlas, whale, firefox, zen, floorp, waterfox, librewolf, safari")
+		profile := flags.String("browser-profile", "", "profile directory or cookie file; Chrome: copy Profile Path from chrome://version; Ardia: profile directory, default Default")
 		if err := parseOptions(flags, args[1:], false); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return usageErr
@@ -198,7 +198,7 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		if err != nil {
 			return err
 		}
-		result, err := importBrowserCookies(ctx, browser, *profile, paths.auth, sweetcookie.Get)
+		result, err := importBrowserCookies(ctx, browser, *profile, paths.auth, ardia.Get)
 		if err != nil {
 			return err
 		}
@@ -223,7 +223,7 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		store, err := loadAuth(paths.auth)
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("no browser cookies imported; run planeta-zdorovo auth import --browser chrome (or select your browser)")
+			return fmt.Errorf("no browser cookies imported; run planeta-zdorovo auth import --browser ardia (or select your browser)")
 		}
 		if err != nil {
 			return err

@@ -2,19 +2,20 @@
 
 ```sh
 go run ./tastycoffee --help
-go run ./tastycoffee auth import --browser chrome --browser-profile Default
+go run ./tastycoffee auth import --browser ardia --browser-profile Default
 go run ./tastycoffee auth status --check
 go run ./tastycoffee account
 go run ./tastycoffee orders --current
 go run ./tastycoffee latest
 ```
 
-Sign in to <https://shop.tastycoffee.ru/> in Chrome first. Import uses
-[sweetcookie](https://github.com/steipete/sweetcookie) to read only the
-`auth.token` cookie from the selected Chrome profile. The session is saved
-outside the repository in the OS user config directory, under
+Sign in to <https://shop.tastycoffee.ru/> in Ardia first. Import uses
+[sweetcookie](https://github.com/steipete/sweetcookie) through the workspace's
+shared `ardia` module to read only the `auth.token` cookie from the selected
+Ardia profile directory (default `Default`); Ardia import is macOS-only. The
+session is saved outside the repository in the OS user config directory, under
 `tastycoffee/session.json`, with owner-only file permissions. Cookie values
-are never printed. Only `auth import` accesses Chrome or the OS keychain.
+are never printed. Only `auth import` accesses Ardia or the OS keychain.
 
 `auth status` checks the local file. `--check` also verifies it against the
 account API. Other commands read the saved session without refreshing it.

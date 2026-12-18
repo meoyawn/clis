@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/meoyawn/clis/ardia"
 	"github.com/steipete/sweetcookie"
 	"net/http"
 	"net/url"
@@ -123,13 +124,13 @@ func ImportSession(ctx context.Context, path, profile, ua string) (*AuthStatus, 
 	if strings.ContainsAny(ua, "\r\n") {
 		return nil, fmt.Errorf("user-agent must not contain newlines")
 	}
-	opts := sweetcookie.Options{URL: Origin + "/", Names: slices.Clone(cookieNames), Browsers: []sweetcookie.Browser{sweetcookie.BrowserChrome}, Mode: sweetcookie.ModeFirst, Timeout: 30 * time.Second}
+	opts := sweetcookie.Options{URL: Origin + "/", Names: slices.Clone(cookieNames), Browsers: []sweetcookie.Browser{ardia.Browser}, Mode: sweetcookie.ModeFirst, Timeout: 30 * time.Second}
 	if profile != "" {
-		opts.Profiles = map[sweetcookie.Browser]string{sweetcookie.BrowserChrome: profile}
+		opts.Profiles = map[sweetcookie.Browser]string{ardia.Browser: profile}
 	}
-	r, err := sweetcookie.Get(ctx, opts)
+	r, err := ardia.Get(ctx, opts)
 	if err != nil {
-		return nil, fmt.Errorf("read Chrome cookies using sweetcookie: check profile and OS Keychain access")
+		return nil, fmt.Errorf("read Ardia cookies using sweetcookie: check profile and OS Keychain access")
 	}
 	s := Session{UserAgent: ua, ImportedAt: time.Now().UTC(), Profile: profile}
 	for _, c := range r.Cookies {
@@ -148,7 +149,7 @@ func ImportSession(ctx context.Context, path, profile, ua string) (*AuthStatus, 
 		}
 	}
 	if !hasProtection {
-		return nil, fmt.Errorf("no usable catalog cookies found; open %s in Chrome, complete any check manually, then import the same profile", Origin)
+		return nil, fmt.Errorf("no usable catalog cookies found; open %s in Ardia, complete any check manually, then import the same profile", Origin)
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err

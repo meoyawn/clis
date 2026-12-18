@@ -150,7 +150,9 @@ func decodePageResponse(response *jsonResponse) (*page, error) {
 	if len(p.WidgetStates) == 0 {
 		return &p, fmt.Errorf("Ozon page has no widget states; the page may be unavailable or its schema has changed")
 	}
-	p.meta.IsAuthenticated = p.UserInfo.User.LoggedIn
+	// Anonymous pages omit userInfo; a malformed or contradictory account menu
+	// leaves the state unknown rather than failing an otherwise valid page.
+	p.meta.IsAuthenticated, _ = p.loginState()
 	if p.meta.IsAuthenticated != nil && !*p.meta.IsAuthenticated {
 		p.meta.Warnings = append(p.meta.Warnings, "Ozon returned a signed-out page; re-import your browser session for account-specific prices and delivery.")
 	}

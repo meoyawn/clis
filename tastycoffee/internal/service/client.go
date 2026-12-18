@@ -47,13 +47,13 @@ func (c *Client) get(ctx context.Context, path string, result any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("saved session rejected by Tasty Coffee (HTTP 401); sign in in Chrome and run auth import")
+		return fmt.Errorf("saved session rejected by Tasty Coffee (HTTP 401); sign in in Ardia and run auth import")
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("request to Tasty Coffee %s returned HTTP %d", path, resp.StatusCode)
 	}
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
-		return fmt.Errorf("request to Tasty Coffee %s returned a non-JSON page; open %s in Chrome and check the session", path, Origin)
+		return fmt.Errorf("request to Tasty Coffee %s returned a non-JSON page; open %s in Ardia and check the session", path, Origin)
 	}
 	const maxBody = 16 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))

@@ -34,8 +34,8 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer, setup
 	userAgent := flags.String("user-agent", "", "HTTP User-Agent override")
 	jsonOutput := flags.Bool("json", false, "print authentication details as JSON")
 	if args[0] == "import" {
-		flags.StringVar(&browserValue, "browser", "", "chrome, firefox, brave, edge or safari (required)")
-		flags.StringVar(&profile, "browser-profile", "", "browser profile name or directory")
+		flags.StringVar(&browserValue, "browser", "", "chrome, firefox, brave, edge, safari or ardia (required)")
+		flags.StringVar(&profile, "browser-profile", "", "browser profile name or directory (Ardia: profile directory, default Default)")
 	}
 	if err := parseOptions(flags, args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -55,7 +55,7 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer, setup
 	var browser ozon.Browser
 	if args[0] == "import" {
 		if browserValue == "" {
-			return fmt.Errorf("auth import requires --browser, for example --browser chrome")
+			return fmt.Errorf("auth import requires --browser, for example --browser ardia")
 		}
 		var err error
 		browser, err = ozon.NewBrowserFromValue(browserValue)

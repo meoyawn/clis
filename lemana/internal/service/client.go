@@ -50,7 +50,7 @@ func NewClient(s Session) (*Client, error) {
 			jar.SetCookies(origin, []*http.Cookie{h})
 		}
 	}
-	// The Kazan storefront is fixed even if Chrome last selected another city.
+	// The Kazan storefront is fixed even if Ardia last selected another city.
 	jar.SetCookies(origin, []*http.Cookie{{Name: "_regionID", Value: "1448", Domain: "lemanapro.ru", Path: "/", Secure: true}, {Name: "_userRegion", Value: "kazan", Domain: "lemanapro.ru", Path: "/", Secure: true}})
 
 	c := &Client{origin: Origin, session: s}
