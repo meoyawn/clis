@@ -46,6 +46,7 @@ every tracked issue. `issue` includes the explanation and suggested fix.
 `next_offset`. `--all` collects every remaining page. Column names match Ahrefs;
 lists remain arrays, null stays null, and numeric zero and false stay intact.
 Open Graph attributes and values align by index and include the entire lists.
+Ahrefs leaves page text out of tables: `page_raw_text` reads `Text_truncated`.
 The command's `--timeout` covers every request, including pagination.
 
 `auth import` reads Ardia's `Default` profile directory unless `--browser-profile`

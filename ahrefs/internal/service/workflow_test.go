@@ -139,7 +139,7 @@ func TestAuditWorkflow(t *testing.T) {
 			assertRequest(t, body, "from", fmt.Sprint(tableRequests))
 			assertRequest(t, body, "with_prev_value", `false`)
 			assertRequest(t, body, "de_mode", `null`)
-			assertRequest(t, body, "input", `{"type":"Pages","fields":[["Simple","pageRating"],["Simple","url"],["Simple","traffic"],["Simple","ogTagsValid"],["Simple","ogTagsAttributes"],["Simple","ogTagsValue"],["Simple","depth"],["Simple","compliant"],["Simple","incomingAllLinks"]],"filter":["FilterId","synthetic-filter"],"sort":[{"by":["Simple","pageRating"],"order":"desc"}]}`)
+			assertRequest(t, body, "input", `{"type":"Pages","fields":[["Simple","pageRating"],["Simple","url"],["Simple","traffic"],["Simple","ogTagsValid"],["Simple","ogTagsAttributes"],["Simple","ogTagsValue"],["Simple","depth"],["Simple","compliant"],["Simple","incomingAllLinks"],["Simple","page_raw_text"]],"filter":["FilterId","synthetic-filter"],"sort":[{"by":["Simple","pageRating"],"order":"desc"}]}`)
 			if tableRequests >= len(fixture.Pages) {
 				t.Error("unexpected extra page request")
 				w.WriteHeader(http.StatusBadRequest)
@@ -180,7 +180,7 @@ func TestAuditWorkflow(t *testing.T) {
 		t.Fatalf("null/zero changes were lost: %+v", issues.Issues[1].Changes)
 	}
 	issue, err := client.Issue(ctx, "123", "synthetic-og")
-	if err != nil || issue.FilterID != "synthetic-filter" || len(issue.Columns) != 9 || issue.Description != "Some required OG tags are missing." || issue.HowToFix != "Add the missing tags to each affected page." {
+	if err != nil || issue.FilterID != "synthetic-filter" || len(issue.Columns) != 10 || issue.Description != "Some required OG tags are missing." || issue.HowToFix != "Add the missing tags to each affected page." {
 		t.Fatalf("issue details = %+v, %v", issue, err)
 	}
 	q.IssueID = issue.ID
@@ -192,7 +192,7 @@ func TestAuditWorkflow(t *testing.T) {
 		t.Fatalf("pagination = %+v; requests = %d", pages, tableRequests)
 	}
 	first, second := pages.Rows[0], pages.Rows[1]
-	if first["id"] != "18446744073709551615" || first["incomingAllLinks"] != json.Number("9007199254740993") || first["traffic"] != json.Number("0") || first["ogTagsValid"] != false || first["depth"] != json.Number("0") {
+	if first["id"] != "18446744073709551615" || first["incomingAllLinks"] != json.Number("9007199254740993") || first["traffic"] != json.Number("0") || first["ogTagsValid"] != false || first["depth"] != json.Number("0") || first["page_raw_text"] != "Text_truncated" {
 		t.Fatalf("scalar values were changed: %+v", first)
 	}
 	attributes := first["ogTagsAttributes"].([]any)
@@ -200,7 +200,7 @@ func TestAuditWorkflow(t *testing.T) {
 	if len(attributes) != 6 || attributes[5] != "og:locale" || values[5] != "tt_RU" {
 		t.Fatalf("Open Graph lists were truncated: %v %v", attributes, values)
 	}
-	if second["pageRating"] != nil || second["traffic"] != nil || second["compliant"] != false || len(second["ogTagsValue"].([]any)) != 0 {
+	if second["pageRating"] != nil || second["traffic"] != nil || second["compliant"] != false || len(second["ogTagsValue"].([]any)) != 0 || second["page_raw_text"] != nil {
 		t.Fatalf("null/empty/false values were changed: %+v", second)
 	}
 }
@@ -252,6 +252,7 @@ func TestIncompletePaginationReturnsNoPartialResult(t *testing.T) {
 	}{
 		{"empty page", `["Ok",{"total":2,"table":{"headers":[["Simple","url"]],"rows":[]}}]`, "empty page"},
 		{"unknown value", `["Ok",{"total":2,"table":{"headers":[["Simple","url"]],"rows":[{"id":"2","values":[["NewTag","secret"]]}]}}]`, "unsupported table cell tag"},
+		{"unknown constructor", `["Ok",{"total":2,"table":{"headers":[["Simple","url"]],"rows":[{"id":"2","values":[["Option","Text_withheld"]]}]}}]`, "unsupported table cell constructor"},
 		{"missing value", `["Ok",{"total":2,"table":{"headers":[["Simple","url"]],"rows":[{"id":"2","values":[]}]}}]`, "values for"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

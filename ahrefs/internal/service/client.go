@@ -22,7 +22,9 @@ const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 const clientVersion = "release-20261218-bk80360-f93f8f80f2c2f"
 
 var diagnosticPattern = regexp.MustCompile(`^[A-Za-z0-9_.:/ -]{1,128}$`)
-var errorCodePattern = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]{1,63}$`)
+
+// Names an OCaml variant constructor, such as an error code or a table cell tag.
+var variantPattern = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]{1,63}$`)
 
 type Client struct {
 	http *http.Client
@@ -138,7 +140,7 @@ func errorCode(parts []json.RawMessage) string {
 			return ""
 		}
 	}
-	if !errorCodePattern.MatchString(code) {
+	if !variantPattern.MatchString(code) {
 		return ""
 	}
 	return " (" + code + ")"

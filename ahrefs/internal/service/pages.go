@@ -183,13 +183,26 @@ func decodeCell(raw json.RawMessage) (any, error) {
 	return decodeTagged(tagged, 0)
 }
 
+// Ahrefs leaves page text out of Pages tables and sends this marker in its place.
+const textTruncated = "Text_truncated"
+
 func decodeTagged(value any, depth int) (any, error) {
 	if depth > 32 {
 		return nil, fmt.Errorf("table cell nesting exceeded 32 levels")
 	}
+	// A constructor without an argument arrives as its bare name.
+	if name, ok := value.(string); ok {
+		if name == textTruncated {
+			return name, nil
+		}
+		if variantPattern.MatchString(name) {
+			return nil, fmt.Errorf("unsupported table cell constructor %q; extend the CLI decoder", name)
+		}
+		return nil, fmt.Errorf("unsupported string table cell; extend the CLI decoder")
+	}
 	pair, ok := value.([]any)
 	if !ok || len(pair) != 2 {
-		return nil, fmt.Errorf("expected a tagged table cell")
+		return nil, fmt.Errorf("expected a tagged table cell, got %T", value)
 	}
 	tag, ok := pair[0].(string)
 	if !ok {

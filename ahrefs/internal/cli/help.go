@@ -88,6 +88,7 @@ Column names are preserved in rows. Lists stay arrays, including all Open Graph
 attributes/values and multiple meta descriptions. Attributes and values align
 by index. Absent values are null. pageRating is Ahrefs' 0–100 Page Rating;
 traffic is the crawl's estimated monthly organic traffic, lengths are characters.
+Ahrefs leaves page text out of tables: page_raw_text reads Text_truncated.
 Only Simple fields in the Pages table are currently supported.
 
 auth import:

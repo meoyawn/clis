@@ -32,7 +32,7 @@
           "level": "warning",
           "typ": "social-tags",
           "pages_descr": {
-            "fields": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"]],
+            "fields": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"], ["Simple", "page_raw_text"]],
             "filter_id": "synthetic-filter"
           },
           "description": ["Markdown", "Some required OG tags are missing."],
@@ -53,7 +53,7 @@
     ["Ok", {
       "total": 2,
       "table": {
-        "headers": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"]],
+        "headers": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"], ["Simple", "page_raw_text"]],
         "rows": [{
           "id": "18446744073709551615",
           "values": [
@@ -65,7 +65,8 @@
             ["List", [["Keyword", "https://example.test/og.png"], ["Keyword", "website"], ["Keyword", "Synthetic description"], ["Keyword", "Synthetic title"], ["Keyword", "Synthetic site"], ["Keyword", "tt_RU"]]],
             ["Option", ["Long", 0]],
             ["Option", ["Boolean", true]],
-            ["Option", ["Long", 9007199254740993]]
+            ["Option", ["Long", 9007199254740993]],
+            ["Option", "Text_truncated"]
           ]
         }]
       }
@@ -73,7 +74,7 @@
     ["Ok", {
       "total": 2,
       "table": {
-        "headers": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"]],
+        "headers": [["Simple", "pageRating"], ["Simple", "url"], ["Simple", "traffic"], ["Simple", "ogTagsValid"], ["Simple", "ogTagsAttributes"], ["Simple", "ogTagsValue"], ["Simple", "depth"], ["Simple", "compliant"], ["Simple", "incomingAllLinks"], ["Simple", "page_raw_text"]],
         "rows": [{
           "id": "42",
           "values": [
@@ -85,7 +86,8 @@
             ["List", []],
             ["Option", ["Long", 1]],
             ["Option", ["Boolean", false]],
-            ["Option", ["Long", 0]]
+            ["Option", ["Long", 0]],
+            ["Option", null]
           ]
         }]
       }
