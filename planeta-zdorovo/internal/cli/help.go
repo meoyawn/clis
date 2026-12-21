@@ -10,29 +10,30 @@ const usage = `Usage: planeta-zdorovo <command>
 From the CLI directory: go run . <command> [options]
 
 Commands:
-  auth    Import browser clearance or inspect saved authentication
+  auth    Import or verify saved browser clearance
   config  Show preferences or set the search city
   search  Search products, one page at a time
   id      Show product details, ingredients, prices, and availability
 
 Setup:
-  go run . auth import --browser ardia
+  go run . auth import --browser chrome
   go run . config set city <city-slug>
   go run . search 'магний хелат'
 
 Run planeta-zdorovo <command> --help for usage, examples, and options.
 For nested commands, run planeta-zdorovo <command> <subcommand> --help.
 Success prints JSON to stdout; errors go to stderr and exit nonzero.
-Search and id: at most 2 HTTP requests, no retries or automatic pagination.
-Matching saved city selection reduces search and id to 1 HTTP request.
-Auth, config, and help: 0 HTTP requests. No browser automation.
+Search and id: 1-2 catalog pages, plus one retry if Qrator challenges clearance;
+that challenge renews clearance once through a hidden system web view.
+auth status verifies saved clearance online (1-2 HTTP requests); auth import,
+config, and help make 0. No visible browser or automatic pagination.
 `
 
 const authUsage = `Usage: planeta-zdorovo auth <command>
 
 Commands:
   import  Copy anonymous site-verification cookies from a browser
-  status  Inspect saved cookie names, expiry, and store location
+  status  Inspect and verify saved site-verification cookies online
 
 Run planeta-zdorovo auth <command> --help for usage.
 `
@@ -110,9 +111,10 @@ the browser's friendly profile name can differ from its on-disk directory.
 Ardia (macOS only): --browser-profile names an Ardia profile directory (default Default).
 Cookies are saved privately in os.UserConfigDir()/planeta/auth.json.
 Output includes cookie names, expiry, and location, never values or account cookies.
-If authentication fails, rerun import and retry the command. If import fails,
-reload the site in that browser and rerun import; the CLI does not wait for refreshes.
-Failed imports preserve the previous store. Import makes 0 HTTP requests.
+If authentication fails and automatic renewal does not recover it, rerun import
+and retry the command. If import fails, reload the site in that browser and rerun
+import; the CLI does not wait for refreshes. Failed imports preserve the previous
+store. Import makes 0 HTTP requests.
 
 Examples:
   planeta-zdorovo auth import --browser ardia
@@ -121,8 +123,10 @@ Examples:
 	case "auth status":
 		syntax = "auth status"
 		details = `Print saved browser metadata, cookie names, expiry, and store location as JSON.
-This is a local inspection: no browser reads, HTTP requests, or live verification.
-Missing imports fail; expired clearance produces a warning to rerun auth import.
+Makes one protected catalog request (two if clearance is renewed once through a
+hidden system web view). verified, checked_at, and http_requests report the online
+result. A renewed clearance cookie is saved; imported city cookies are preserved.
+Missing imports fail; a failed check prints JSON with warnings and exits nonzero.
 
 Example:
   planeta-zdorovo auth status`
@@ -142,8 +146,10 @@ Example:
 		flags.SetOutput(output)
 	}
 	if flags.Name() == "search" || flags.Name() == "id" {
-		fmt.Fprintln(&help, "\n1 HTTP request with matching saved city cookies; otherwise city page + data page (at most 2). No redirects or retries.")
-		fmt.Fprintln(&help, "Authentication failure: run planeta-zdorovo auth import --browser <browser>, then retry.")
+		fmt.Fprintln(&help, "\n1 catalog request with matching saved city cookies; otherwise city page + data page (at most 2).")
+		fmt.Fprintln(&help, "A Qrator challenge renews clearance once in a hidden system web view and retries once; redirects and pagination stay disabled.")
+		fmt.Fprintln(&help, "http_requests counts each actual HTTP request, including a challenged attempt and its retry.")
+		fmt.Fprintln(&help, "If renewal fails: run planeta-zdorovo auth import --browser <browser>, then retry.")
 		fmt.Fprintln(&help, "Legacy cookies: --cookie-file or PLANETA_COOKIE_FILE overrides imported cookies.")
 	}
 	if hasOptions {

@@ -14,17 +14,23 @@ import (
 	"time"
 
 	"github.com/meoyawn/clis/ardia"
+	"github.com/meoyawn/clis/planeta-zdorovo/internal/webview"
 )
 
-// Main runs the command-line application.
+// Main runs the command-line application. The system web view's loop starts
+// on the main goroutine only if a command needs to renew Qrator clearance.
 func Main() {
+	os.Exit(webview.Run(runMain))
+}
+
+func runMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	stop()
-	if err != nil {
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "planeta-zdorovo:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -140,7 +146,11 @@ func runWithPaths(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	defer client.http.CloseIdleConnections()
 	if session != nil {
 		client.saveCookies = session.saveCookies
+		if session.store != nil {
+			client.browser = session.store.Browser
+		}
 	}
+	client.renewProtection = protectionRenewer(session)
 	if command == "search" {
 		result, err := client.Search(ctx, query, *city, page)
 		if err != nil {
@@ -223,20 +233,25 @@ func runAuth(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		store, err := loadAuth(paths.auth)
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("no browser cookies imported; run planeta-zdorovo auth import --browser ardia (or select your browser)")
+			return fmt.Errorf("no browser cookies imported; run planeta-zdorovo auth import --browser <browser> (for example chrome)")
 		}
 		if err != nil {
 			return err
 		}
-		result := store.summary(paths.auth)
-		if !store.hasClearance(time.Now()) {
-			browser, err := NewBrowserFromValue(store.Browser)
-			if err != nil {
-				return err
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		result, checkErr := verifyStoredClearance(ctx, paths, store)
+		if result != nil {
+			if !result.Verified && !store.hasClearance(time.Now()) {
+				if browser, err := NewBrowserFromValue(store.Browser); err == nil {
+					result.Warnings = append(result.Warnings, fmt.Sprintf("Saved clearance has expired; run planeta-zdorovo auth import --browser %s", browser.value))
+				}
 			}
-			result.Warnings = append(result.Warnings, fmt.Sprintf("Saved clearance has expired; run planeta-zdorovo auth import --browser %s", browser.value))
+			if writeErr := writeJSON(stdout, result); writeErr != nil {
+				return writeErr
+			}
 		}
-		return writeJSON(stdout, result)
+		return checkErr
 	default:
 		return fmt.Errorf("unknown auth command %q; expected import or status", args[0])
 	}

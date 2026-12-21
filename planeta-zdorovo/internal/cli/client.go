@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/publicsuffix"
@@ -22,20 +23,49 @@ const defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 const maxPageBytes = 16 << 20
 const requestBudget = 2
 
-var errBrowserCheck = errors.New("site verification failed; run planeta-zdorovo auth import --browser ardia (or your browser), then retry the command")
+var errBrowserCheck = errors.New("site verification failed")
+
+// browserCheckError carries import guidance for the saved browser, or the
+// legacy default when cookies did not come from a managed auth store.
+type browserCheckError struct {
+	browser string
+	cause   error
+}
+
+func (e *browserCheckError) Error() string {
+	browser := e.browser
+	if browser == "" {
+		browser = "<browser>"
+	}
+	message := fmt.Sprintf("site verification failed; run planeta-zdorovo auth import --browser %s, then retry the command", browser)
+	if e.cause != nil {
+		return message + "; " + e.cause.Error()
+	}
+	return message
+}
+
+func (e *browserCheckError) Is(target error) bool { return target == errBrowserCheck }
+func (e *browserCheckError) Unwrap() error        { return e.cause }
+
 var citySlug = regexp.MustCompile("^[a-z0-9]+(?:-[a-z0-9]+)*$")
 var validID = regexp.MustCompile("^-?[1-9][0-9]*$")
 
 type client struct {
-	http        *http.Client
-	base        *url.URL
-	userAgent   string
-	requests    int
-	saveCookies func([]*http.Cookie) error
+	http            *http.Client
+	base            *url.URL
+	userAgent       string
+	requests        int
+	budgetUsed      int
+	browser         string
+	saveCookies     func([]*http.Cookie) error
+	renewProtection func(context.Context) ([]*http.Cookie, error)
+	renewMu         sync.Mutex
+	renewed         bool
 }
 
 // Each client belongs to one invocation: optional city selection and one data page.
-// Redirects, automatic pagination, and retries are disabled.
+// Redirects and automatic pagination are disabled; only a Qrator challenge
+// gets one clearance renewal and one retry.
 func newClient(origin, userAgent string, cookies []*http.Cookie) (*client, error) {
 	base, err := url.Parse(origin)
 	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") || base.User != nil {
@@ -251,55 +281,144 @@ func (c *client) cookieValue(name string) string {
 	return ""
 }
 
-func (c *client) get(ctx context.Context, target *url.URL) (body []byte, err error) {
+func (c *client) get(ctx context.Context, target *url.URL) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.requests >= requestBudget {
+	if c.budgetUsed >= requestBudget {
 		return nil, fmt.Errorf("HTTP request budget of %d exhausted", requestBudget)
 	}
 	if target.Scheme != c.base.Scheme || target.Host != c.base.Host {
 		return nil, fmt.Errorf("refusing request outside the catalog origin")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil) // #nosec G704 -- Scheme and host match the configured catalog origin above.
+	c.budgetUsed++
+	body, cookies, challenge, err := c.send(ctx, target)
+	if !challenge {
+		if err != nil {
+			return nil, err
+		}
+		if c.saveCookies != nil {
+			if err := c.saveCookies(cookies); err != nil {
+				return nil, err
+			}
+		}
+		return body, nil
+	}
+	if c.renewProtection == nil {
+		return nil, &browserCheckError{browser: c.browser}
+	}
+	if err := c.renew(ctx); err != nil {
+		return nil, &browserCheckError{browser: c.browser, cause: err}
+	}
+	body, cookies, challenge, err = c.send(ctx, target)
+	if challenge {
+		return nil, &browserCheckError{browser: c.browser, cause: errors.New("the renewed site-verification cookie was rejected too")}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, err
+	}
+	if c.saveCookies != nil {
+		if err := c.saveCookies(cookies); err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
+}
+
+// send makes one HTTP request without retrying. The retry after renewal is
+// issued by get, which keeps the whole-command request budget separate from
+// the actual request count reported in JSON.
+func (c *client) send(ctx context.Context, target *url.URL) (body []byte, cookies []*http.Cookie, challenge bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil) // #nosec G704 -- Scheme and host match the configured catalog origin in get.
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("create request: %w", err)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
 	c.requests++
-	resp, err := c.http.Do(req) // #nosec G704 -- The origin is validated above and the client rejects redirects.
+	resp, err := c.http.Do(req) // #nosec G704 -- The origin is validated by the caller and the client rejects redirects.
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request: %w", err)
+		return nil, nil, false, fmt.Errorf("HTTP request: %w", err)
 	}
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close response: %w", closeErr))
-		}
-	}()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxPageBytes+1))
+	cookies = resp.Cookies()
+	closeErr := resp.Body.Close()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close response: %w", closeErr)
+	}
 	if strings.Contains(strings.ToLower(string(body)), "/__qrator/") {
-		return nil, errBrowserCheck
+		return nil, cookies, true, nil
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, fmt.Errorf("HTTP %d redirect from %s; redirects are disabled to keep the request count fixed; repeat search to refresh product URLs", resp.StatusCode, target.Path)
+		e := fmt.Errorf("HTTP %d redirect from %s; redirects are disabled to keep the request count fixed; repeat search to refresh product URLs", resp.StatusCode, target.Path)
+		return nil, cookies, false, errors.Join(e, closeErr)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s (no automatic retries)", resp.StatusCode, target.Path)
+		e := fmt.Errorf("HTTP %d from %s (no automatic retries)", resp.StatusCode, target.Path)
+		return nil, cookies, false, errors.Join(e, closeErr)
 	}
 	if readErr != nil {
-		return nil, fmt.Errorf("read response: %w", readErr)
+		return nil, cookies, false, errors.Join(fmt.Errorf("read response: %w", readErr), closeErr)
+	}
+	if closeErr != nil {
+		return nil, cookies, false, closeErr
 	}
 	if len(body) > maxPageBytes {
-		return nil, fmt.Errorf("page exceeds %d bytes", maxPageBytes)
+		return nil, cookies, false, fmt.Errorf("page exceeds %d bytes", maxPageBytes)
 	}
-	if c.saveCookies != nil {
-		if err := c.saveCookies(resp.Cookies()); err != nil {
-			return nil, err
+	return body, cookies, false, nil
+}
+
+// renew replaces the rejected clearance once per client. Fresh cookies come
+// from a hidden system web view's own session; values rotated by the server on
+// later responses stay in the invocation's cookie jar and are saved by
+// saveCookies.
+func (c *client) renew(ctx context.Context) error {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+	if c.renewProtection == nil {
+		return errors.New("site-verification renewal is not available")
+	}
+	if c.renewed {
+		return errors.New("the renewed site-verification cookie was rejected too")
+	}
+	c.renewed = true
+	fresh, err := c.renewProtection(ctx)
+	if err != nil {
+		return fmt.Errorf("renew site-verification cookie: %w", err)
+	}
+	if len(fresh) == 0 {
+		return errors.New("renew site-verification cookie: the web view received no fresh clearance cookie")
+	}
+	if err := c.replaceProtectionCookies(fresh); err != nil {
+		return fmt.Errorf("apply renewed site-verification cookie: %w", err)
+	}
+	return nil
+}
+
+func (c *client) replaceProtectionCookies(fresh []*http.Cookie) error {
+	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	if err != nil {
+		return fmt.Errorf("create cookie jar: %w", err)
+	}
+	freshNames := make(map[string]bool, len(fresh))
+	for _, cookie := range fresh {
+		if cookie != nil {
+			freshNames[cookie.Name] = true
 		}
 	}
-	return body, nil
+	var kept []*http.Cookie
+	for _, cookie := range c.http.Jar.Cookies(c.base) {
+		if isClearanceCookie(cookie.Name) && !freshNames[cookie.Name] {
+			continue
+		}
+		kept = append(kept, &http.Cookie{Name: cookie.Name, Value: cookie.Value, Path: "/"}) // #nosec G124 -- Re-seeds the invocation-local jar for the configured catalog origin.
+	}
+	jar.SetCookies(c.base, kept)
+	jar.SetCookies(c.base, fresh)
+	c.http.Jar = jar
+	return nil
 }
 
 func pageNumber(u *url.URL) int {

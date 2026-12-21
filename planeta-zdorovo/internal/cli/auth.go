@@ -61,6 +61,9 @@ type authResult struct {
 	CookieCount        int        `json:"cookie_count"`
 	ClearanceExpiresAt *time.Time `json:"clearance_expires_at,omitempty"`
 	Store              string     `json:"store"`
+	Verified           bool       `json:"verified"`
+	CheckedAt          *time.Time `json:"checked_at,omitempty"`
+	HTTPRequests       int        `json:"http_requests"`
 	Warnings           []string   `json:"warnings,omitempty"`
 }
 
@@ -79,7 +82,7 @@ func readBrowserAuth(ctx context.Context, browser Browser, profile string, read 
 		return nil, nil, err
 	}
 	if browser.value == "" {
-		return nil, nil, fmt.Errorf("browser is required; use --browser ardia (or your browser)")
+		return nil, nil, fmt.Errorf("browser is required; use --browser <browser> (for example chrome)")
 	}
 	opts := sweetcookie.Options{
 		URL:      siteOrigin + "/",
@@ -207,7 +210,7 @@ func loadAuth(path string) (result *authStore, err error) {
 	}
 	var store authStore
 	if len(data) > 64<<10 || json.Unmarshal(data, &store) != nil {
-		return nil, fmt.Errorf("invalid auth store %q; run planeta-zdorovo auth import --browser ardia again", path)
+		return nil, fmt.Errorf("invalid auth store %q; run planeta-zdorovo auth import --browser <browser> again", path)
 	}
 	return &store, nil
 }

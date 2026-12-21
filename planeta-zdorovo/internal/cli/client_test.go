@@ -160,6 +160,220 @@ func TestFailuresDoNotRetryOrFollowRedirects(t *testing.T) {
 	}
 }
 
+func seedStaleClearance(t *testing.T, c *client) {
+	t.Helper()
+	c.http.Jar.SetCookies(c.base, []*http.Cookie{{Name: "qrator_jsid2", Value: "stale", Path: "/"}}) // #nosec G124 -- Synthetic stale clearance for the plain HTTP test server.
+}
+
+func TestCookieChallengeRenewsThroughWebviewAndRetriesOnce(t *testing.T) {
+	t.Parallel()
+	for _, challengePath := range []string{"/test-city/", "/search/"} {
+		t.Run(challengePath, func(t *testing.T) {
+			t.Parallel()
+			var requests, renewals atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.URL.Path == challengePath {
+					if cookie, err := r.Cookie("qrator_jsid2"); err != nil || cookie.Value != "fresh" {
+						w.WriteHeader(http.StatusUnauthorized)
+						writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+						return
+					}
+				}
+				if selectMockCity(t, w, r) {
+					return
+				}
+				if r.URL.Path != "/search/" {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					return
+				}
+				writeTestResponse(t, w, mockPage(1, 123, ""))
+			})
+			seedStaleClearance(t, c)
+			c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+				if renewals.Add(1) > 1 {
+					t.Error("web view renewal ran more than once")
+				}
+				return []*http.Cookie{{Name: "qrator_jsid2", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewed clearance for the plain HTTP test server.
+			}
+			result, err := c.Search(t.Context(), "магний", "test-city", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.HTTPRequests != 3 || result.Count != 1 || result.Results[0].ID != "123" {
+				t.Fatalf("unexpected renewed search result: %+v", result)
+			}
+			if requests.Load() != 3 || c.requests != 3 || renewals.Load() != 1 {
+				t.Fatalf("requests=%d client=%d renewals=%d", requests.Load(), c.requests, renewals.Load())
+			}
+			if _, err := c.get(t.Context(), c.base); err == nil || requests.Load() != 3 {
+				t.Fatal("retry did not remain inside the whole-command budget")
+			}
+		})
+	}
+}
+
+func TestCookieChallengeRenewalFailureDoesNotRetry(t *testing.T) {
+	t.Parallel()
+	var requests, renewals atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+	})
+	c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+		renewals.Add(1)
+		return nil, errors.New("web view could not run")
+	}
+	_, err := c.Search(t.Context(), "магний", "test-city", 1)
+	if err == nil || !errors.Is(err, errBrowserCheck) || !strings.Contains(err.Error(), "web view could not run") || strings.Contains(err.Error(), "wait") {
+		t.Fatalf("renewal failure was not actionable: %v", err)
+	}
+	if requests.Load() != 1 || c.requests != 1 || renewals.Load() != 1 {
+		t.Fatalf("failed renewal retried or reran: requests=%d client=%d renewals=%d", requests.Load(), c.requests, renewals.Load())
+	}
+}
+
+func TestCookieChallengeRenewedCookieStillRejectedFailsOnce(t *testing.T) {
+	t.Parallel()
+	var requests, renewals atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+	})
+	c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+		renewals.Add(1)
+		return []*http.Cookie{{Name: "qrator_jsid2", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewed clearance for the plain HTTP test server.
+	}
+	_, err := c.Search(t.Context(), "магний", "test-city", 1)
+	if err == nil || !errors.Is(err, errBrowserCheck) || !strings.Contains(err.Error(), "renewed") {
+		t.Fatalf("second challenge was not reported: %v", err)
+	}
+	if requests.Load() != 2 || c.requests != 2 || renewals.Load() != 1 {
+		t.Fatalf("renewed cookie was retried more than once: requests=%d client=%d renewals=%d", requests.Load(), c.requests, renewals.Load())
+	}
+}
+
+func TestCookieChallengeRenewsAtMostOncePerCommand(t *testing.T) {
+	t.Parallel()
+	var requests, renewals atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/test-city/":
+			if cookie, err := r.Cookie("qrator_jsid2"); err != nil || cookie.Value != "fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+				return
+			}
+			if !selectMockCity(t, w, r) {
+				t.Errorf("city page was not served")
+			}
+		case "/search/":
+			w.WriteHeader(http.StatusUnauthorized)
+			writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	})
+	seedStaleClearance(t, c)
+	c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+		renewals.Add(1)
+		return []*http.Cookie{{Name: "qrator_jsid2", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewed clearance for the plain HTTP test server.
+	}
+	_, err := c.Search(t.Context(), "магний", "test-city", 1)
+	if err == nil || !errors.Is(err, errBrowserCheck) {
+		t.Fatalf("second challenge did not fail: %v", err)
+	}
+	if requests.Load() != 3 || c.requests != 3 || renewals.Load() != 1 {
+		t.Fatalf("a later challenge reran the web view: requests=%d client=%d renewals=%d", requests.Load(), c.requests, renewals.Load())
+	}
+}
+
+func TestChallengeRetryKeepsServerRotatedCookie(t *testing.T) {
+	t.Parallel()
+	var requests, renewals atomic.Int32
+	var saved []string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/test-city/":
+			if cookie, err := r.Cookie("qrator_jsid2"); err != nil || cookie.Value != "fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "qrator_jsid2", Value: "rotated", Path: "/"}) // #nosec G124 -- Synthetic server rotation from the plain HTTP test server.
+			if !selectMockCity(t, w, r) {
+				t.Errorf("city page was not served")
+			}
+		case "/search/":
+			cookie, err := r.Cookie("qrator_jsid2")
+			if err != nil || cookie.Value != "rotated" {
+				t.Errorf("server-rotated cookie was replaced: %v", err)
+			}
+			writeTestResponse(t, w, mockPage(1, 123, ""))
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	})
+	seedStaleClearance(t, c)
+	c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+		renewals.Add(1)
+		return []*http.Cookie{{Name: "qrator_jsid2", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewed clearance for the plain HTTP test server.
+	}
+	c.saveCookies = func(cookies []*http.Cookie) error {
+		for _, cookie := range cookies {
+			if cookie.Name == "qrator_jsid2" {
+				saved = append(saved, cookie.Value)
+			}
+		}
+		return nil
+	}
+	result, err := c.Search(t.Context(), "магний", "test-city", 1)
+	if err != nil || result.HTTPRequests != 3 {
+		t.Fatalf("rotated cookie search failed: result=%+v err=%v", result, err)
+	}
+	if requests.Load() != 3 || renewals.Load() != 1 || len(saved) != 1 || saved[0] != "rotated" {
+		t.Fatalf("rotation was not preserved: requests=%d renewals=%d saved=%v", requests.Load(), renewals.Load(), saved)
+	}
+}
+
+func TestChallengeWithoutRenewerNamesSavedBrowser(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		writeTestResponse(t, w, `<script src="/__qrator/ldr.js"></script>`)
+	})
+	c.browser = "chrome"
+	_, err := c.get(t.Context(), c.base)
+	if err == nil || !errors.Is(err, errBrowserCheck) || !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser chrome") ||
+		strings.Contains(err.Error(), "ardia") || strings.Contains(err.Error(), "wait") {
+		t.Fatalf("saved browser guidance is misleading: %v", err)
+	}
+}
+
+func TestUnchallengedRequestsNeverStartWebview(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if selectMockCity(t, w, r) {
+			return
+		}
+		writeTestResponse(t, w, mockPage(1, 123, ""))
+	})
+	c.renewProtection = func(context.Context) ([]*http.Cookie, error) {
+		t.Error("web view used without a challenge")
+		return nil, errors.New("unexpected renewal")
+	}
+	result, err := c.Search(t.Context(), "магний", "test-city", 1)
+	if err != nil || result.HTTPRequests != 2 || requests.Load() != 2 {
+		t.Fatalf("ordinary search failed or renewed: result=%+v requests=%d err=%v", result, requests.Load(), err)
+	}
+}
+
 func TestWrongCityAndCancellation(t *testing.T) {
 	t.Parallel()
 	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {

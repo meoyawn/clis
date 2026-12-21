@@ -90,14 +90,13 @@ func loadAuthSession(paths appPaths, explicit string) (*authSession, []*http.Coo
 		return nil, nil, err
 	}
 	session.store = store
-	browser, err := NewBrowserFromValue(store.Browser)
-	if err != nil {
+	if _, err := NewBrowserFromValue(store.Browser); err != nil {
 		return nil, nil, err
 	}
-	if !store.hasClearance(time.Now()) {
-		return nil, nil, fmt.Errorf("saved Planeta site-verification cookie has expired; run planeta-zdorovo auth import --browser %s", browser.value)
-	}
-	return session, cookies, err
+	// Expired clearance still loads: the first protected request gets a Qrator
+	// challenge, renews through the hidden web view, saves fresh cookies and
+	// retries once. Legacy cookie files and old imports keep working.
+	return session, cookies, nil
 }
 
 func (s *authStore) hasClearance(now time.Time) bool {
@@ -107,6 +106,89 @@ func (s *authStore) hasClearance(now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// clearanceCookies validates the clearance cookies returned by the web view.
+// qrator_jsid2 is the readiness cookie required by webview.Cookies; city
+// cookies and Qrator challenge seeds are deliberately not persisted.
+func clearanceCookies(fresh []*http.Cookie, now time.Time) (picked []*http.Cookie, stored []storedCookie, err error) {
+	seen := make(map[string]bool)
+	for _, cookie := range fresh {
+		if cookie == nil || !isClearanceCookie(cookie.Name) || cookie.Value == "" || cookie.MaxAge < 0 ||
+			(cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(now)) {
+			continue
+		}
+		domain := strings.TrimPrefix(strings.ToLower(cookie.Domain), ".")
+		if domain != "" && domain != "planetazdorovo.ru" {
+			continue
+		}
+		path := cookie.Path
+		if path == "" {
+			path = "/"
+		}
+		if path != "/" || seen[cookie.Name] {
+			continue
+		}
+		validate := &http.Cookie{Name: cookie.Name, Value: cookie.Value, Domain: "planetazdorovo.ru", Path: "/"}
+		if validate.Valid() != nil {
+			continue
+		}
+		var expires *time.Time
+		if cookie.MaxAge > 0 {
+			value := now.Add(time.Duration(cookie.MaxAge) * time.Second).UTC()
+			expires = &value
+		} else if !cookie.Expires.IsZero() {
+			value := cookie.Expires.UTC()
+			expires = &value
+		}
+		seen[cookie.Name] = true
+		stored = append(stored, storedCookie{Name: cookie.Name, Value: cookie.Value, Domain: "planetazdorovo.ru", Path: "/", Expires: expires, Secure: cookie.Secure, HTTPOnly: cookie.HttpOnly})
+		selected := &http.Cookie{ // #nosec G124 -- Seeds the invocation-local jar from web-view clearance, not a server Set-Cookie.
+			Name: cookie.Name, Value: cookie.Value, Path: "/",
+			Secure: cookie.Secure, HttpOnly: cookie.HttpOnly,
+		}
+		if expires != nil {
+			selected.Expires = *expires
+		}
+		picked = append(picked, selected)
+	}
+	if !seen["qrator_jsid2"] {
+		return nil, nil, errors.New("the web view received no fresh qrator_jsid2 clearance cookie")
+	}
+	return picked, stored, nil
+}
+
+// renewProtection replaces only the saved clearance cookie set with fresh
+// web-view cookies, preserving imported city cookies. A newer import made
+// while this command ran is left untouched. Without a managed store the fresh
+// cookies are used for this invocation only.
+func (s *authSession) renewProtection(fresh []*http.Cookie) ([]*http.Cookie, error) {
+	picked, stored, err := clearanceCookies(fresh, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if s == nil || s.store == nil {
+		return picked, nil
+	}
+	latest, err := loadAuth(s.path)
+	if err != nil {
+		return nil, fmt.Errorf("reload auth store for renewal: %w", err)
+	}
+	if !latest.ImportedAt.Equal(s.store.ImportedAt) {
+		return picked, nil
+	}
+	kept := make([]storedCookie, 0, len(latest.Cookies)+len(stored))
+	for _, old := range latest.Cookies {
+		if !isClearanceCookie(old.Name) {
+			kept = append(kept, old)
+		}
+	}
+	latest.Cookies = append(kept, stored...)
+	if err := atomicJSON(s.path, latest); err != nil {
+		return nil, fmt.Errorf("save renewed site cookies: %w", err)
+	}
+	s.store = latest
+	return picked, nil
 }
 
 // Keep the expiry extensions returned by Qrator instead of discarding them at

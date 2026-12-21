@@ -1,18 +1,18 @@
 # planeta-zdorovo
 
-An HTTP-only Go CLI for the public [Planeta Zdorovo catalog](https://planetazdorovo.ru/), with JSON output and a configurable search city. Requires Go 1.27.3+ to build.
+A Go CLI for the public [Planeta Zdorovo catalog](https://planetazdorovo.ru/), with JSON output and a configurable search city. Requires Go 1.27.3+ to build.
 
 ## Import browser clearance
 
 ```sh
-go run . auth import --browser ardia
+go run . auth import --browser chrome
 go run . config set city "<city-slug>"
 go run . search магний хелат
 ```
 
-Use your existing browser window. You do not need to sign out or create a pharmacy account. If authentication fails, run `go run . auth import --browser chrome` (or select your browser), then retry the command. If import fails, reload the site in that browser until the catalog appears and rerun import.
+Use your existing browser window. You do not need to sign out or create a pharmacy account. If saved clearance expires or is rejected, search, ID, and `auth status` renew it automatically through a hidden system web view and retry once; if renewal fails, run `go run . auth import --browser chrome` (or select your browser), then retry the command. If import fails, reload the site in that browser until the catalog appears and rerun import.
 
-Import uses [Sweet Cookie](https://github.com/steipete/sweetcookie), following the browser-import approach in [spogo](https://github.com/openclaw/spogo). It reads the selected browser's local cookie store; it does not launch or automate a browser. macOS may show a Keychain prompt. `ardia` (macOS only) is read through the workspace's shared `ardia` module; its `--browser-profile` names an Ardia profile directory, default `Default`.
+Import uses [Sweet Cookie](https://github.com/steipete/sweetcookie), following the browser-import approach in [spogo](https://github.com/openclaw/spogo). It reads the selected browser's local cookie store; importing itself does not launch a browser. macOS may show a Keychain prompt. `ardia` (macOS only) is read through the workspace's shared `ardia` module; its `--browser-profile` names an Ardia profile directory, default `Default`.
 
 ```sh
 go run . auth import --browser firefox
@@ -23,9 +23,9 @@ go run . auth status
 
 Other supported browser names include brave, edge, chromium, safari, arc, vivaldi, opera, helium, dia, comet, atlas, whale, zen, floorp, waterfox, and librewolf. Availability depends on the browser and operating system.
 
-Only `qrator_jsid`, `qrator_jsid2`, `city_id`, `city_code`, and `region_id` for `planetazdorovo.ru` are imported. Account cookies are excluded. Import and status output cookie names, expiry, and store location, never values. Failed imports preserve the previous store.
+Only `qrator_jsid`, `qrator_jsid2`, `city_id`, `city_code`, and `region_id` for `planetazdorovo.ru` are imported. Account cookies are excluded. Import and status output cookie names, expiry, store location, and verification metadata, never values. Failed imports preserve the previous store.
 
-The CLI manages `auth.json` automatically under `os.UserConfigDir()/planeta/`: on macOS, `~/Library/Application Support/planeta/auth.json`; on Linux, normally `~/.config/planeta/auth.json`. The file has owner-only permissions. There is no manual cookie-file maintenance.
+The CLI manages `auth.json` automatically under `os.UserConfigDir()/planeta/`: on macOS, `~/Library/Application Support/planeta/auth.json`; on Linux, normally `~/.config/planeta/auth.json`. The file has owner-only permissions and atomic writes. Automatic renewal updates only `qrator_jsid`/`qrator_jsid2` clearance cookies and preserves imported city cookies. There is no manual cookie-file maintenance.
 
 The renamed command retains the existing `planeta` config and cache directories and the `PLANETA_COOKIE_FILE` setting.
 
@@ -33,9 +33,13 @@ The renamed command retains the existing `planeta` config and cache directories 
 
 For Chrome profile selection, open `chrome://version` in the working window and copy **Profile Path** into `--browser-profile`. A friendly name such as “Your Chrome” can differ from the profile directory, such as `Default`. New imports remember the actual cookie-store path in the auth metadata. Private-window cookies cannot be imported from disk.
 
-Search and ID commands reuse valid saved clearance. Expired or rejected authentication stops the command with instructions to run `go run . auth import --browser chrome` (or your browser). Browser imports happen only through `auth import`.
+Search, ID, and `auth status` reuse valid saved clearance. When clearance is missing, expired, or rejected, the CLI loads `https://planetazdorovo.ru/` in a hidden system web view ([mygo](https://github.com/egoist/mygo): WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux) with a fresh in-memory session. Qrator's own script runs there unmodified; the CLI never computes or forges the check. The web view is hidden, never opens or controls an interactive browser, and writes nothing to disk itself.
 
-The CLI also saves anonymous cookie renewals returned by successful HTTP requests, including the [expiry extensions supplied by Qrator](https://docs.qrator.net/technologies/tracking-cookie.html). Clearance can still expire after inactivity or a network change; the same human refresh flow handles that. The CLI never launches, controls, or embeds a browser.
+Qrator can set `qrator_jsid2` after a load without reporting a navigation start, so once that cookie exists and the challenge page is ready the web view loads the catalog once more and accepts the clearance cookies once that page commits or is DOM-ready, bounded by a 30-second timeout. Only fresh `qrator_jsid` and `qrator_jsid2` clearance cookies are saved; imported city cookies are preserved, while account cookies and challenge seeds such as `qrator_jsr` are ignored. The rejected request is then retried once. A command renews at most once and fails if the renewed cookie is rejected or renewal fails. Commands that are not challenged never start the web view, and renewal works under `go run`. If renewal fails, run `go run . auth import --browser chrome` (or your browser); browser imports happen only through `auth import`.
+
+`go run . auth status` checks saved clearance with one protected catalog request (two when it renews through the web view). Its JSON adds `verified`, `checked_at`, and `http_requests`. Checking updates only clearance cookies and never changes imported city cookies. A failed online check still prints the local summary with warnings and exits nonzero.
+
+The CLI also saves anonymous cookie renewals returned by successful HTTP requests, including the [expiry extensions supplied by Qrator](https://docs.qrator.net/technologies/tracking-cookie.html). Clearance can still expire after inactivity or a network change; automatic renewal or the human import flow handles that.
 
 ## User config
 
@@ -132,13 +136,14 @@ Replace the abbreviated example with the real product URL. Unknown IDs fail loca
 
 ## Bounded HTTP request count
 
-| Command | Successful requests | What is fetched |
+| Command | HTTP requests | What is fetched |
 | --- | ---: | --- |
-| `search`, any page or result count | 1–2 | One search page; city selection only when needed |
-| `id`, with or without `--full` | 1–2 | One product page; city selection only when needed |
-| `auth import`, `auth status`, `config`, `config set city`, help | 0 | Local state only |
+| `search`, any page or result count | 1–3 | One search page; city selection only when needed; one challenged attempt and retry at most |
+| `id`, with or without `--full` | 1–3 | One product page; city selection only when needed; one challenged attempt and retry at most |
+| `auth status` | 1–2 | One protected search request; clearance renewal and retry only if challenged |
+| `auth import`, `config`, `config set city`, help | 0 | Local state only |
 
-Commands make **one request when the saved city selection is complete and matches, at most two otherwise**. `http_requests` reports the actual count. Site-verification challenges and other failures stop immediately; redirects and retries are disabled. Authentication reads remain entirely local and make zero HTTP requests. No command fetches additional products, pages, images, PDFs, or pharmacy-location AJAX data. Pharmacy availability and “from” prices come from the page; individual pharmacy prices are not fetched.
+Commands make **one logical request when the saved city selection is complete and matches, at most two otherwise**. `http_requests` reports every actual HTTP request, including a challenged attempt and the single retry after hidden-web-view renewal. A Qrator challenge renews clearance once and retries the rejected request once; a second challenge, failed renewal, redirect, or other failure stops the command. Redirects remain disabled, and apart from that single post-renewal retry there are no automatic retries or pagination. `auth status` makes one protected request and never changes saved city cookies. `auth import`, `config`, and help make zero HTTP requests. No command fetches additional products, pages, images, PDFs, or pharmacy-location AJAX data. Pharmacy availability and “from” prices come from the page; individual pharmacy prices are not fetched.
 
 Put any iteration outside the CLI. For example, in fish:
 
@@ -168,7 +173,7 @@ compiler. The shared `.tools` module provides `go tool golangci-lint`, using the
 shared root `.golangci.yml`.
 GitHub Actions runs `moon run :check` for every pull request and push.
 
-Offline tests cover recorded public HTML, request counts, immediate challenge failures, region selection, pagination, empty searches, negative batch IDs, pharmacy-count extraction (including unknown versus zero and conflicting counts), ingredient and table parsing, default versus full output, explicit auth recovery, expiry/profile diagnostics, cancellation, cookie renewals, browser-import filtering, secret-free auth output, private file permissions, persistent URL lookup, user config, flag overrides, and invalid config updates.
+Offline tests cover recorded public HTML, request counts, immediate challenge failures without a renewer, hidden-web-view renewal and single retry accounting, online status verification without changing city cookies, browser-import filtering, secret-free auth output, private file permissions, region selection, pagination, empty searches, negative batch IDs, pharmacy-count extraction (including unknown versus zero and conflicting counts), ingredient and table parsing, default versus full output, explicit auth recovery, expiry/profile diagnostics, cancellation, cookie renewals, persistent URL lookup, user config, flag overrides, and invalid config updates.
 
 Fixtures contain sanitized public catalog markup with synthetic city paths and authentication values. Cookies, account data, browser profiles, and personal recommendations are not included. Catalog prices, counts, availability, and labels can change.
 

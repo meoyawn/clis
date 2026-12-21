@@ -58,7 +58,7 @@ func TestFailedImportReturnsInstructionsWithoutPolling(t *testing.T) {
 	}
 }
 
-func TestExpiredAuthRequiresExplicitImport(t *testing.T) {
+func TestExpiredAuthLoadsForWebviewRenewal(t *testing.T) {
 	t.Parallel()
 	for _, browser := range []string{"chrome", "firefox"} {
 		t.Run(browser, func(t *testing.T) {
@@ -71,15 +71,12 @@ func TestExpiredAuthRequiresExplicitImport(t *testing.T) {
 				t.Fatal(err)
 			}
 			session, cookies, err := loadAuthSession(paths, "")
-			if err == nil || session != nil || cookies != nil || !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser "+browser) {
-				t.Fatalf("expired auth did not require explicit import: %v", err)
-			}
-			if strings.Contains(err.Error(), "wait") || strings.Contains(err.Error(), "secret") {
-				t.Fatalf("error suggests waiting or exposes a cookie: %v", err)
+			if err != nil || session == nil || session.store == nil || len(cookies) != 1 || cookies[0].Name != "qrator_jsid2" {
+				t.Fatalf("expired auth did not load for an online challenge: session=%v cookies=%v err=%v", session, cookies, err)
 			}
 			stored, err := loadAuth(paths.auth)
 			if err != nil || !stored.ImportedAt.Equal(past) {
-				t.Fatalf("expired auth was changed: %v", err)
+				t.Fatalf("expired auth was changed before a challenge: %v", err)
 			}
 		})
 	}
@@ -141,7 +138,7 @@ func TestCookieChallengeStopsWithImportInstructions(t *testing.T) {
 			if !errors.Is(err, errBrowserCheck) || requests != wantRequests || c.requests != wantRequests {
 				t.Fatalf("challenge did not stop immediately: requests=%d err=%v", requests, err)
 			}
-			if !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser ardia") || strings.Contains(err.Error(), "wait") {
+			if !strings.Contains(err.Error(), "planeta-zdorovo auth import --browser <browser>") || strings.Contains(err.Error(), "wait") {
 				t.Fatalf("challenge instructions are not actionable: %v", err)
 			}
 		})
@@ -209,6 +206,142 @@ func TestImportDoesNotCombineClearanceFromDifferentProfiles(t *testing.T) {
 	})
 	if err != nil || len(store.Cookies) != 1 || store.Cookies[0].Value != "primary" {
 		t.Fatalf("clearance from unrelated profiles was mixed: %v", err)
+	}
+}
+
+func findStoredCookie(cookies []storedCookie, name string) (storedCookie, bool) {
+	for _, cookie := range cookies {
+		if cookie.Name == name {
+			return cookie, true
+		}
+	}
+	return storedCookie{}, false
+}
+
+func TestRenewProtectionPersistsOnlyClearanceAndKeepsCityCookies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config", "auth.json")
+	future := time.Now().Add(time.Hour)
+	imported := time.Now().Add(-time.Minute).UTC()
+	store := authStore{Browser: "chrome", Profile: "Default", ImportedAt: imported, Cookies: []storedCookie{
+		{Name: "qrator_jsid", Value: "old-jsid", Domain: "planetazdorovo.ru", Path: "/", Expires: &future},
+		{Name: "qrator_jsid2", Value: "old-jsid2", Domain: "planetazdorovo.ru", Path: "/", Expires: &future},
+		{Name: "city_id", Value: "37", Domain: "planetazdorovo.ru", Path: "/"},
+		{Name: "city_code", Value: "test-city", Domain: "planetazdorovo.ru", Path: "/"},
+		{Name: "region_id", Value: "16", Domain: "planetazdorovo.ru", Path: "/"},
+	}}
+	if err := atomicJSON(path, store); err != nil {
+		t.Fatal(err)
+	}
+	session := &authSession{path: path, store: &store}
+	expires := time.Now().Add(time.Hour)
+	picked, err := session.renewProtection([]*http.Cookie{ // #nosec G124 -- Synthetic web-view clearance cookies for persistence tests.
+		{Name: "qrator_jsid2", Value: "new-jsid2", Domain: ".planetazdorovo.ru", Path: "/", Expires: expires, Secure: true, HttpOnly: true},
+		{Name: "qrator_jsid", Value: "new-jsid", Domain: "planetazdorovo.ru", Path: "/", Expires: expires},
+		{Name: "qrator_jsr", Value: "challenge-seed", Domain: ".planetazdorovo.ru", Path: "/"},
+		{Name: "city_code", Value: "webview-city", Domain: ".planetazdorovo.ru", Path: "/"},
+		{Name: "PHPSESSID", Value: "private-account", Domain: ".planetazdorovo.ru", Path: "/"},
+		{Name: "qrator_jsid2", Value: "other-site", Domain: "other.example", Path: "/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(picked) != 2 || picked[0].Name != "qrator_jsid2" || picked[0].Value != "new-jsid2" ||
+		!picked[0].Secure || !picked[0].HttpOnly || picked[1].Name != "qrator_jsid" || picked[1].Value != "new-jsid" {
+		t.Fatalf("wrong renewal cookies returned: %+v", picked)
+	}
+	updated, err := loadAuth(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.Cookies) != 5 || !updated.ImportedAt.Equal(imported) {
+		t.Fatalf("unexpected saved cookie set: %+v", updated.Cookies)
+	}
+	for name, want := range map[string]string{"qrator_jsid2": "new-jsid2", "qrator_jsid": "new-jsid", "city_id": "37", "city_code": "test-city", "region_id": "16"} {
+		got, ok := findStoredCookie(updated.Cookies, name)
+		if !ok || got.Value != want || got.Domain != "planetazdorovo.ru" || got.Path != "/" {
+			t.Fatalf("cookie %s = %+v (ok=%t), want value %q", name, got, ok, want)
+		}
+	}
+	if got, ok := findStoredCookie(updated.Cookies, "qrator_jsid2"); !ok || got.Expires == nil || !got.Expires.After(time.Now()) {
+		t.Fatalf("renewed expiry missing: %+v", got)
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- This is the test's temporary auth store.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "private-account") || strings.Contains(string(data), "challenge-seed") || strings.Contains(string(data), "webview-city") {
+		t.Fatal("renewal persisted account, challenge, or web-view city cookies")
+	}
+	for p, mode := range map[string]os.FileMode{path: 0600, filepath.Dir(path): 0700} {
+		info, err := os.Stat(p)
+		if err != nil || info.Mode().Perm() != mode {
+			t.Fatalf("wrong permissions on %s: %v, %v", p, info, err)
+		}
+	}
+}
+
+func TestRenewProtectionRequiresFreshClearanceAndPreservesNewerImport(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	imported := time.Now().Add(-time.Minute).UTC()
+	future := time.Now().Add(time.Hour)
+	store := authStore{Browser: "chrome", ImportedAt: imported, Cookies: []storedCookie{
+		{Name: "qrator_jsid2", Value: "old", Domain: "planetazdorovo.ru", Path: "/", Expires: &future},
+	}}
+	if err := atomicJSON(path, store); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path) // #nosec G304 -- This is the test's temporary auth store.
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &authSession{path: path, store: &store}
+	past := time.Now().Add(-time.Minute)
+	for _, fresh := range [][]*http.Cookie{
+		{{Name: "qrator_jsid", Value: "only-old-name", Path: "/"}},                          // #nosec G124 -- Synthetic incomplete web-view clearance.
+		{{Name: "qrator_jsid2", Value: "expired", Path: "/", Expires: past}},                // #nosec G124 -- Synthetic expired web-view clearance.
+		{{Name: "qrator_jsid2", Value: "wrong-domain", Domain: "other.example", Path: "/"}}, // #nosec G124 -- Synthetic foreign-domain web-view clearance.
+	} {
+		if _, err := session.renewProtection(fresh); err == nil || strings.Contains(err.Error(), "only-old-name") || strings.Contains(err.Error(), "wrong-domain") {
+			t.Fatalf("invalid web-view clearance accepted or value exposed: %v", err)
+		}
+	}
+	after, err := os.ReadFile(path) // #nosec G304 -- This is the test's temporary auth store.
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("failed renewal changed the auth store: %v", err)
+	}
+	newer := store
+	newer.ImportedAt = imported.Add(time.Minute)
+	newer.Cookies = []storedCookie{{Name: "qrator_jsid2", Value: "newer-import", Domain: "planetazdorovo.ru", Path: "/", Expires: &future}}
+	if err := atomicJSON(path, newer); err != nil {
+		t.Fatal(err)
+	}
+	picked, err := session.renewProtection([]*http.Cookie{{Name: "qrator_jsid2", Value: "command-fresh", Domain: "planetazdorovo.ru", Path: "/"}}) // #nosec G124 -- Synthetic web-view clearance for concurrency check.
+	if err != nil || len(picked) != 1 || picked[0].Value != "command-fresh" {
+		t.Fatalf("renewal usable for current command was lost: %+v, %v", picked, err)
+	}
+	updated, err := loadAuth(path)
+	if err != nil || !updated.ImportedAt.Equal(newer.ImportedAt) || len(updated.Cookies) != 1 || updated.Cookies[0].Value != "newer-import" {
+		t.Fatalf("older renewal overwrote a newer import: %+v, %v", updated, err)
+	}
+}
+
+func TestRenewProtectionWithoutManagedStoreDoesNotWriteFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "missing", "auth.json")
+	session := &authSession{path: path}
+	fresh := []*http.Cookie{{Name: "qrator_jsid2", Value: "fresh", Domain: ".planetazdorovo.ru", Path: "/"}} // #nosec G124 -- Synthetic web-view clearance without a managed store.
+	for _, s := range []*authSession{nil, session} {
+		picked, err := s.renewProtection(fresh)
+		if err != nil || len(picked) != 1 || picked[0].Name != "qrator_jsid2" || picked[0].Value != "fresh" {
+			t.Fatalf("fresh cookies were not returned: %+v, %v", picked, err)
+		}
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("renewal created an auth store without a previous import: %v", err)
 	}
 }
 
