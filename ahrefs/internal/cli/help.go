@@ -89,7 +89,11 @@ attributes/values and multiple meta descriptions. Attributes and values align
 by index. Absent values are null. pageRating is Ahrefs' 0–100 Page Rating;
 traffic is the crawl's estimated monthly organic traffic, lengths are characters.
 Ahrefs leaves page text out of tables: page_raw_text reads Text_truncated.
-Only Simple fields in the Pages table are currently supported.
+issue marks columns compared with the compared crawl: NAME (changed) for a
+Changed field, NAME (% change) for a DiffPercent one. pages reads each as NAME,
+the value in the crawl, and NAME (previous), the value in the compared crawl;
+a page missing from the compared crawl has no (previous) columns. Such issues
+need a comparison crawl. Other field kinds stop with an error.
 
 auth import:
   --browser-profile P   Ardia profile directory name or absolute path

@@ -1,0 +1,38 @@
+{
+  "issue": {
+    "issue": {
+      "issue_id": "synthetic-freshness",
+      "props": {
+        "name": "Date modified not updated after content change",
+        "level": "notice",
+        "typ": "ai-discoverability",
+        "pages_descr": {
+          "fields": [["Simple", "url"], ["Simple", "dateModified"], ["Changed", "h1"], ["Changed", "linksCountInternal"], ["DiffPercent", "contentNrWord"]],
+          "filter_id": "synthetic-freshness-filter"
+        },
+        "description": ["Markdown", "Content changed but its date did not."],
+        "how_to_fix": ["Markdown", "Update dateModified with the content."]
+      }
+    }
+  },
+  "pages": ["Ok", {
+    "total": 2,
+    "table": {
+      "type": "Pages",
+      "headers": [["Simple", "url"], ["Simple", "dateModified"], ["Simple", "h1"], ["Simple", "linksCountInternal"], ["Simple", "contentNrWord"]],
+      "with_prev_value": true,
+      "rows": [
+        {
+          "id": "1",
+          "values": [["Url", "https://example.test/guide/"], ["Option", ["Timestamp", "2026-01-01T00:00:00Z"]], ["List", [["Keyword", "New heading"]]], ["Option", ["Long", 0]], ["Option", ["Long", 900]]],
+          "prev_values": ["Data", [["Url", "https://example.test/guide/"], ["Option", ["Timestamp", "2026-01-01T00:00:00Z"]], ["List", [["Keyword", "Old heading"]]], ["Option", null], ["Option", ["Long", 600]]]]
+        },
+        {
+          "id": "2",
+          "values": [["Url", "https://example.test/new/"], ["Option", null], ["List", []], ["Option", ["Long", 3]], ["Option", ["Long", 100]]],
+          "prev_values": ["Empty"]
+        }
+      ]
+    }
+  }]
+}

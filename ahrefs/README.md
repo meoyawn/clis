@@ -69,7 +69,14 @@ The Site Audit client uses the read-only `/v4/saProjects`, `saCrawls`,
 starting crawls or changing settings. No API key or paid export is needed.
 Redirects, HTTP errors, API errors and non-JSON login/protection responses stop
 without retries. Resolve authentication or rate limiting before rerunning.
-Only Simple fields in the Pages table are currently supported.
+Pages reports use Simple fields and two comparisons with the compared crawl:
+`issue` lists a Changed field as `NAME (changed)` and a DiffPercent field as
+`NAME (% change)`. `pages` reads each compared field, as the browser does, with
+the compared crawl's values: `NAME` is the value in the crawl and
+`NAME (previous)` the value in the compared crawl (null stays null). A page
+missing from the compared crawl has no `(previous)` columns. Such issues need a
+comparison crawl, so `--compare-with none` stops. Other field kinds (Diff,
+WithParam, Truncated) stop with an error until the CLI supports them.
 
 Tests use synthetic responses and cookie values. Do not commit browser captures,
 credentials, private exports or account data.

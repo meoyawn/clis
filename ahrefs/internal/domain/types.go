@@ -33,10 +33,60 @@ type Issue struct {
 	Count       *int     `json:"count,omitempty"`
 	Changes     *Changes `json:"changes,omitempty"`
 	FilterID    string   `json:"filter_id,omitempty"`
-	Columns     []string `json:"columns,omitempty"`
+	Columns     []Field  `json:"columns,omitempty"`
 	Description string   `json:"description,omitempty"`
 	HowToFix    string   `json:"how_to_fix,omitempty"`
 }
+
+// FieldKind is how a Pages report shows a field: its value in the crawl
+// (Simple), or a comparison with the compared crawl (Changed, DiffPercent).
+type FieldKind struct{ value string }
+
+const (
+	simpleKind      = "Simple"
+	changedKind     = "Changed"
+	diffPercentKind = "DiffPercent"
+)
+
+var allowedFieldKinds = [...]string{simpleKind, changedKind, diffPercentKind}
+
+func SimpleKind() FieldKind { return FieldKind{value: simpleKind} }
+
+func NewFieldKindFromValue(value string) (FieldKind, error) {
+	switch value {
+	case simpleKind, changedKind, diffPercentKind:
+		return FieldKind{value: value}, nil
+	default:
+		return FieldKind{}, fmt.Errorf("unsupported Ahrefs field kind %q; supported kinds: %v", value, allowedFieldKinds)
+	}
+}
+
+func (k FieldKind) String() string { return k.value }
+
+// Compared reports whether the field compares the crawl with the compared crawl.
+func (k FieldKind) Compared() bool { return k.value == changedKind || k.value == diffPercentKind }
+
+type Field struct {
+	Kind FieldKind
+	Name string
+}
+
+// MarshalText labels a compared field with its comparison, e.g. "h1 (changed)".
+func (f Field) MarshalText() ([]byte, error) {
+	switch f.Kind.value {
+	case simpleKind:
+		return []byte(f.Name), nil
+	case changedKind:
+		return []byte(f.Name + " (changed)"), nil
+	case diffPercentKind:
+		return []byte(f.Name + " (% change)"), nil
+	default:
+		return nil, fmt.Errorf("field %q has no kind", f.Name)
+	}
+}
+
+// PreviousColumn names a compared field's value in the compared crawl.
+func PreviousColumn(name string) string { return name + " (previous)" }
 
 type IssuesResult struct {
 	ProjectID   string  `json:"project_id"`

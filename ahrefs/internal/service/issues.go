@@ -35,12 +35,12 @@ func (w wireIssue) issue(details bool) (domain.Issue, error) {
 	}
 	if w.Props.Pages != nil {
 		issue.FilterID = w.Props.Pages.FilterID
-		for _, field := range w.Props.Pages.Fields {
-			name, err := fieldName(field)
+		for _, raw := range w.Props.Pages.Fields {
+			field, err := parseField(raw)
 			if err != nil {
 				return domain.Issue{}, fmt.Errorf("issue %s: %w", w.ID, err)
 			}
-			issue.Columns = append(issue.Columns, name)
+			issue.Columns = append(issue.Columns, field)
 		}
 	}
 	for _, description := range []struct {

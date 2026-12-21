@@ -317,3 +317,119 @@ func TestRejectedResponsesStopWithoutRetry(t *testing.T) {
 		})
 	}
 }
+
+type comparedFixture struct {
+	Issue json.RawMessage `json:"issue"`
+	Pages json.RawMessage `json:"pages"`
+}
+
+// serveCompared answers a compared issue's requests; an empty pages response
+// fails any table request.
+func serveCompared(t *testing.T, issue, pages string) (*Client, *int) {
+	t.Helper()
+	crawls := loadWorkflow(t).Crawls
+	httpClient := &http.Client{}
+	tableRequests := 0
+	routeTo(t, httpClient, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		switch r.URL.Path {
+		case "/v4/saCrawls":
+			_, _ = w.Write(crawls)
+		case "/v4/saGetProjectIssueById":
+			_, _ = io.WriteString(w, issue)
+		case "/v4/saDeTable":
+			tableRequests++
+			if pages == "" {
+				t.Error("unexpected table request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			assertRequest(t, body, "with_prev_value", `true`)
+			assertRequest(t, body, "input", `{"type":"Pages","fields":[["Simple","url"],["Simple","dateModified"],["Simple","h1"],["Simple","linksCountInternal"],["Simple","contentNrWord"]],"filter":["FilterId","synthetic-freshness-filter"],"sort":[{"by":["Simple","pageRating"],"order":"desc"}]}`)
+			_, _ = io.WriteString(w, pages)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	return NewClient(httpClient), &tableRequests
+}
+
+func loadCompared(t *testing.T) comparedFixture {
+	t.Helper()
+	b, err := os.ReadFile("testdata/compared.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture comparedFixture
+	if err := json.Unmarshal(b, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+func TestComparedColumnsReadBothCrawls(t *testing.T) {
+	fixture := loadCompared(t)
+	client, tableRequests := serveCompared(t, string(fixture.Issue), string(fixture.Pages))
+	issue, err := client.Issue(t.Context(), "123", "synthetic-freshness")
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := json.Marshal(issue.Columns)
+	if err != nil || string(columns) != `["url","dateModified","h1 (changed)","linksCountInternal (changed)","contentNrWord (% change)"]` {
+		t.Fatalf("issue columns = %s, %v", columns, err)
+	}
+	pages, err := client.Pages(t.Context(), domain.Query{ProjectID: "123", IssueID: "synthetic-freshness"}, PageOptions{Limit: 50, SortBy: "pageRating", Direction: domain.Descending()})
+	if err != nil || *tableRequests != 1 || len(pages.Rows) != 2 {
+		t.Fatalf("pages = %+v, %v; requests = %d", pages, err, *tableRequests)
+	}
+	changed, added := pages.Rows[0], pages.Rows[1]
+	want := map[string]any{
+		"id": "1", "url": "https://example.test/guide/", "dateModified": "2026-01-01T00:00:00Z",
+		"h1": []any{"New heading"}, "h1 (previous)": []any{"Old heading"},
+		"linksCountInternal": json.Number("0"), "linksCountInternal (previous)": nil,
+		"contentNrWord": json.Number("900"), "contentNrWord (previous)": json.Number("600"),
+	}
+	if !reflect.DeepEqual(changed, want) {
+		t.Fatalf("changed page = %#v", changed)
+	}
+	// A page missing from the compared crawl has no previous values at all.
+	want = map[string]any{
+		"id": "2", "url": "https://example.test/new/", "dateModified": nil,
+		"h1": []any{}, "linksCountInternal": json.Number("3"), "contentNrWord": json.Number("100"),
+	}
+	if !reflect.DeepEqual(added, want) {
+		t.Fatalf("added page = %#v", added)
+	}
+}
+
+func TestComparedReportsFailLoudly(t *testing.T) {
+	fixture := loadCompared(t)
+	issue, pages := string(fixture.Issue), string(fixture.Pages)
+	none := ""
+	for _, test := range []struct {
+		name, issue, pages, message string
+		compareWith                 *string
+	}{
+		{"unknown field kind", strings.Replace(issue, `["Changed", "h1"]`, `["Diff", "h1"]`, 1), "", `unsupported Ahrefs field kind "Diff"`, nil},
+		{"no comparison crawl", issue, "", "choose a comparison crawl", &none},
+		{"no previous values", issue, strings.Replace(pages, `"with_prev_value": true`, `"with_prev_value": false`, 1), "no previous crawl values", nil},
+		{"unknown previous values", issue, strings.Replace(pages, `["Empty"]`, `["Unknown"]`, 1), `unsupported previous crawl values "Unknown"`, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, tableRequests := serveCompared(t, test.issue, test.pages)
+			result, err := client.Pages(t.Context(), domain.Query{ProjectID: "123", IssueID: "synthetic-freshness", CompareWith: test.compareWith}, PageOptions{Limit: 50, SortBy: "pageRating", Direction: domain.Descending()})
+			if err == nil || !strings.Contains(err.Error(), test.message) || result != nil {
+				t.Fatalf("result = %+v, err = %v", result, err)
+			}
+			if test.pages == "" && *tableRequests != 0 {
+				t.Fatalf("table requests = %d before failing", *tableRequests)
+			}
+		})
+	}
+}
