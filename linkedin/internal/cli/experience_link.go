@@ -18,6 +18,8 @@ import (
 
 const positionLinkScreen = "com.linkedin.sdui.flagshipnav.profile.ProfileAddLinkForm"
 const positionLinkPreview = "com.linkedin.sdui.generated.profile.dsl.impl.urlPreview"
+const linkPreviewAttempts = 6
+const linkPreviewWait = 5 * time.Second
 
 type experienceLinkResult struct {
 	ProfileURL string           `json:"profile_url"`
@@ -156,15 +158,8 @@ func (c *linkedinClient) editExperienceLink(ctx context.Context, ref profileRef,
 	if err != nil {
 		return result, err
 	}
-	if capture != "" {
-		f, err := os.OpenFile(capture, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return result, err
-		}
-		_, writeErr := f.Write(data)
-		if err := errors.Join(writeErr, f.Close()); err != nil {
-			return result, err
-		}
+	if err := saveLinkPreview(capture, data); err != nil {
+		return result, err
 	}
 	result.Title, err = prepareExperienceLink(form, initial, data, retained, title)
 	if err != nil {
@@ -245,6 +240,18 @@ func (c *linkedinClient) editExperienceLink(ctx context.Context, ref profileRef,
 	return result, nil
 }
 
+func saveLinkPreview(path string, data []byte) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	return errors.Join(writeErr, f.Close())
+}
+
 type ingestedProfileLink struct{ id, binding, title string }
 
 func prepareExperienceLink(form postEditPlan, initial map[string]any, response []byte, retained []any, title string) (string, error) {
@@ -291,7 +298,7 @@ func ingestProfileLink(form postEditPlan, initial map[string]any, response []byt
 		})
 	}
 	if len(additions[ingestedKey]) != 1 || len(additions[mapKey]) != 1 {
-		return ingestedProfileLink{}, fmt.Errorf("native URL preview did not produce one attachable link; no profile write attempted")
+		return ingestedProfileLink{}, fmt.Errorf("native URL preview did not produce one attachable link; no profile write attempted. LinkedIn may still be fetching the page: run the preview again in a minute")
 	}
 	var id, binding string
 	for value := range additions[ingestedKey] {
@@ -428,7 +435,7 @@ func profileDataObject(data documentData, field, value string) (map[string]any, 
 				return
 			}
 			if m[field] == value {
-				encoded, _ := json.Marshal(m)
+				encoded, _ := json.Marshal(m["requestedArguments"])
 				matches[string(encoded)] = m
 			}
 		})
@@ -494,7 +501,19 @@ func (c *linkedinClient) experienceLinkPreview(ctx context.Context, form postEdi
 	if err := setProfileState(linkForm, key, link); err != nil {
 		return nil, err
 	}
-	return c.profileDataRequest(ctx, linkForm, preview, positionLinkPreview, "/flagship-web/rsc-action/actions/component?componentId="+positionLinkPreview+"&sduiid="+positionLinkPreview, false)
+	// LinkedIn answers with its empty link form until it has fetched a page it has
+	// not seen yet. A preview changes nothing on the profile, so ask again.
+	for attempt := 1; ; attempt++ {
+		data, err := c.profileDataRequest(ctx, linkForm, preview, positionLinkPreview, "/flagship-web/rsc-action/actions/component?componentId="+positionLinkPreview+"&sduiid="+positionLinkPreview, false)
+		if err != nil || attempt == linkPreviewAttempts || bytes.Contains(data, []byte("proto.sdui.actions.core.AddToStringList")) {
+			return data, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(linkPreviewWait):
+		}
+	}
 }
 
 const experienceLinkHelp = `Add a native link card to an owned experience entry.

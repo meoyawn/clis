@@ -55,7 +55,7 @@ func (c *Client) SearchVacancies(ctx context.Context, options domain.VacancySear
 	if criteria["text"] != options.QueryText() || nativeID(criteria["page"]) != strconv.Itoa(options.Page) || nativeID(criteria["items_on_page"]) != strconv.Itoa(options.PerPage) {
 		return nil, fmt.Errorf("HH search criteria do not match requested text, page %d or per-page %d; stopped", options.Page, options.PerPage)
 	}
-	if !searchSameValues(criteria["area"], options.Areas) {
+	if !searchSameIDs(criteria["area"], options.Areas) {
 		return nil, fmt.Errorf("HH search area criteria %v do not match requested areas %v; stopped", criteria["area"], options.Areas)
 	}
 	if len(options.Employers) > 0 && !searchSameIDs(criteria["employer_id"], options.Employers) {
@@ -76,7 +76,14 @@ func (c *Client) SearchVacancies(ctx context.Context, options domain.VacancySear
 		return nil, fmt.Errorf("invalid HH search totalResults %v", list["totalResults"])
 	}
 	rows, ok := list["vacancies"].([]any)
-	if !ok || len(rows) > options.PerPage || len(rows) > total {
+	regular := 0
+	for _, value := range rows {
+		row, _ := value.(map[string]any)
+		if !searchIsAd(row) {
+			regular++
+		}
+	}
+	if !ok || regular > options.PerPage || len(rows) > total {
 		return nil, fmt.Errorf("HH search page %d has an invalid vacancy list", options.Page)
 	}
 	result := &domain.VacancySearchResult{
@@ -224,8 +231,15 @@ func (c *Client) searchSkillItem(ctx context.Context, item *domain.VacancySearch
 	return true, nil
 }
 
+// searchIsAd reports a paid placement. In responses seen on 28 Dec 2026, HH adds
+// these beyond items_on_page, counts them in totalResults and does not repeat
+// them as regular rows on the same page.
+func searchIsAd(row Object) bool {
+	return row["@isAdv"] == true
+}
+
 func (c *Client) searchItem(row Object) (domain.VacancySearchItem, error) {
-	item := domain.VacancySearchItem{ID: nativeID(row["vacancyId"])}
+	item := domain.VacancySearchItem{ID: nativeID(row["vacancyId"]), IsAd: searchIsAd(row)}
 	if _, err := NewVacancyIDFromValue(item.ID); err != nil {
 		return item, err
 	}

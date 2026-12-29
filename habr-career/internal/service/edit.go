@@ -193,10 +193,14 @@ func (e *Experience) fillClassification(selection ExperienceClassification) (url
 	if selection == (ExperienceClassification{}) {
 		return expected, nil
 	}
-	category := strconv.Itoa(selection.SpecializationID)
-	grade := strconv.Itoa(selection.QualificationID)
-	if e.Metadata.Get(specializationField) != "" || e.Metadata.Get(qualificationField) != "" {
-		return nil, fmt.Errorf("experience %s already has a specialization or qualification; use the saved classification", e.ID)
+	// An omitted value keeps the saved one; an unclassified job has none to keep.
+	savedCategory := e.Metadata.Get(specializationField)
+	category, grade := savedCategory, e.Metadata.Get(qualificationField)
+	if selection.SpecializationID != 0 {
+		category = strconv.Itoa(selection.SpecializationID)
+	}
+	if selection.QualificationID != 0 {
+		grade = strconv.Itoa(selection.QualificationID)
 	}
 	categoryFound := false
 	for _, group := range e.categoryGroups {
@@ -212,10 +216,10 @@ func (e *Experience) fillClassification(selection ExperienceClassification) (url
 	if !categoryFound || gradeSelect == nil || find(gradeSelect, func(n *html.Node) bool {
 		return n.Data == "option" && attr(n, "value") == grade && !hasAttr(n, "disabled")
 	}) == nil {
-		return nil, fmt.Errorf("experience %s has no selectable specialization %d or qualification %d", e.ID, selection.SpecializationID, selection.QualificationID)
+		return nil, fmt.Errorf("experience %s has no selectable specialization %q or qualification %q", e.ID, category, grade)
 	}
 	// The edit form posts its original hidden category followed by the checked radio.
-	e.fields[specializationField] = []string{"", category}
+	e.fields[specializationField] = []string{savedCategory, category}
 	e.fields.Set(qualificationField, grade)
 	expected[specializationField] = []string{category, category}
 	expected.Set(qualificationField, grade)
@@ -448,8 +452,8 @@ func (c *Client) VerifyExperience(ctx context.Context, resumeID domain.ResumeID,
 // UpdateExperience replaces the description, the position title, or both.
 // An empty description or position keeps the saved value.
 func (c *Client) UpdateExperience(ctx context.Context, resumeID domain.ResumeID, id domain.ExperienceID, description, position string, classification ExperienceClassification, apply bool, backupDir string) (Object, error) {
-	if description == "" && position == "" {
-		return nil, fmt.Errorf("experience %s update needs a description or a position; no write attempted", id.String())
+	if description == "" && position == "" && classification == (ExperienceClassification{}) {
+		return nil, fmt.Errorf("experience %s update needs a description, a position or a classification; no write attempted", id.String())
 	}
 	if description != "" {
 		if err := validDescription(description); err != nil {
@@ -481,7 +485,8 @@ func (c *Client) UpdateExperience(ctx context.Context, resumeID domain.ResumeID,
 		expected.Set("experience[position]", position)
 	}
 	if classification != (ExperienceClassification{}) {
-		result["specialization_id"], result["qualification_id"] = classification.SpecializationID, classification.QualificationID
+		result["classification_before"] = Object{"specialization_id": before.Metadata.Get(specializationField), "qualification_id": before.Metadata.Get(qualificationField)}
+		result["classification_after"] = Object{"specialization_id": expected.Get(specializationField), "qualification_id": expected.Get(qualificationField)}
 	}
 	if !apply {
 		return result, nil

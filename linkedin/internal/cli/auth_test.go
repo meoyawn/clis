@@ -18,9 +18,11 @@ func TestAuthCookieLifecycle(t *testing.T) {
 	t.Setenv("LINKEDIN_CONFIG_DIR", filepath.Join(dir, "config"))
 	file := filepath.Join(dir, "input.json")
 	if err := os.WriteFile(file, []byte(`[
-		{"name":"li_at","value":"secret-token","domain":".linkedin.com","path":"/","secure":true},
-		{"name":"JSESSIONID","value":"\"ajax:test\"","domain":".linkedin.com","path":"/","secure":true},
-		{"name":"unrelated","value":"must-not-be-saved","domain":".linkedin.com","path":"/"}
+		{"name":"li_at","value":"secret-token","domain":".www.linkedin.com","path":"/","secure":true,"httpOnly":true},
+		{"name":"JSESSIONID","value":"\"ajax:test\"","domain":".www.linkedin.com","path":"/","secure":true},
+		{"name":"bcookie","value":"browser-identity","domain":".linkedin.com","path":"/","secure":true},
+		{"name":"dfpfpt","value":"device-fingerprint","domain":".linkedin.com","path":"/","secure":true,"httpOnly":true},
+		{"name":"unrelated","value":"must-not-be-saved","domain":".example.com","path":"/"}
 	]`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +34,10 @@ func TestAuthCookieLifecycle(t *testing.T) {
 		if err := run(context.Background(), args, &stdout, &stderr); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(stdout.String(), "secret-token") || strings.Contains(stdout.String(), "ajax:test") {
-			t.Fatal("cookie value leaked to stdout")
+		for _, secret := range []string{"secret-token", "ajax:test", "browser-identity", "device-fingerprint", "must-not-be-saved"} {
+			if strings.Contains(stdout.String(), secret) {
+				t.Fatalf("cookie value %q leaked to stdout", secret)
+			}
 		}
 		var status authStatus
 		if err := json.Unmarshal(stdout.Bytes(), &status); err != nil {
@@ -51,6 +55,16 @@ func TestAuthCookieLifecycle(t *testing.T) {
 	saved, err := store.load()
 	if err != nil || saved.LIAT != "secret-token" || saved.JSessionID != "ajax:test" {
 		t.Fatalf("saved session differs from imported cookies: %v", err)
+	}
+	names := map[string]string{}
+	for _, c := range saved.Cookies {
+		names[c.Name] = c.Value
+	}
+	if len(saved.Cookies) != 4 || names["li_at"] != "secret-token" || names["JSESSIONID"] != `"ajax:test"` || names["bcookie"] != "browser-identity" || names["dfpfpt"] != "device-fingerprint" {
+		t.Fatalf("saved browser cookies = %d entries, names %v", len(saved.Cookies), names)
+	}
+	if _, ok := names["unrelated"]; ok {
+		t.Fatal("saved a cookie for another site")
 	}
 	info, err := os.Stat(store.path())
 	if err != nil {
@@ -94,6 +108,7 @@ func TestInvalidInputsFailBeforeAuthentication(t *testing.T) {
 		{"people", "connect", "https://example.com/in/person", "--send"},
 		{"auth", "login", "--browser", "unknown"},
 		{"auth", "login", "--cookies-file", "file", "--browser", "chrome"},
+		{"auth", "status", "extra"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errOut bytes.Buffer

@@ -23,6 +23,9 @@ func runProfile(ctx context.Context, args []string, store authStore, out, errOut
 	if args[0] == "project-update" {
 		return runProjectUpdate(ctx, args[1:], store, out, errOut)
 	}
+	if args[0] == "project-delete" {
+		return runProjectDelete(ctx, args[1:], store, out, errOut)
+	}
 	if args[0] == "project" {
 		return runProfileProject(ctx, args[1:], store, out, errOut)
 	}

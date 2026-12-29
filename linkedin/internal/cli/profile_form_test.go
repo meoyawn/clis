@@ -12,7 +12,9 @@ import (
 	"time"
 )
 
-func aboutFormFixture(text string, skills []string) string {
+// A nil seed renders the collection with inline initial items. Otherwise the
+// items come from the skillsCollectionIds state, as LinkedIn also serves them.
+func aboutFormFixture(text string, skills, seed []string) string {
 	payload := map[string]any{"profileId": "ACoExamplePerson", "vanityName": "example-person"}
 	var states, keys, items []any
 	for _, skill := range skills {
@@ -23,7 +25,7 @@ func aboutFormFixture(text string, skills []string) string {
 		keys = append(keys, key)
 		value := map[string]any{"$case": "stringValue", "stringValue": text}
 		if field == "skills" {
-			value = map[string]any{"$case": "expression", "expression": map[string]any{"expression": map[string]any{"$case": "stringListExpression", "stringListExpression": map[string]any{"expression": map[string]any{"$case": "collectionIdsStringList", "collectionIdsStringList": map[string]any{"collectionId": "top-skills"}}}}}}
+			value = map[string]any{"$case": "expression", "expression": map[string]any{"expression": map[string]any{"$case": "stringListExpression", "stringListExpression": map[string]any{"expression": map[string]any{"$case": "collectionIdsStringList", "collectionIdsStringList": map[string]any{"collectionId": "ReorderableSkillsFormBindings"}}}}}}
 		}
 		if field == "initialSkills" {
 			value = map[string]any{"$case": "stringListValue", "stringListValue": map[string]any{"stringValues": skills}}
@@ -31,7 +33,15 @@ func aboutFormFixture(text string, skills []string) string {
 		states = append(states, map[string]any{"key": map[string]any{"key": key["key"]}, "value": value})
 		payload[field] = map[string]any{"key": field, "namespace": "MemoryNamespace"}
 	}
-	row := map[string]any{"modelStates": states, "collection": map[string]any{"collectionId": "top-skills", "initialItems": items}, "save": map[string]any{
+	collection := map[string]any{"collectionId": "ReorderableSkillsFormBindings", "initialItems": items}
+	if seed != nil {
+		delete(collection, "initialItems")
+		states = append(states, map[string]any{
+			"key":   map[string]any{"key": map[string]any{"value": map[string]any{"$case": "id", "id": "skillsCollectionIds"}}},
+			"value": map[string]any{"$case": "stringListValue", "stringListValue": map[string]any{"stringValues": seed}},
+		})
+	}
+	row := map[string]any{"modelStates": states, "collection": collection, "save": map[string]any{
 		"$type": "proto.sdui.actions.core.ServerRequest", "value": map[string]any{"requestId": "com.linkedin.sdui.requests.profile.saveProfileAboutForm", "requestedArguments": map[string]any{"requestedStateKeys": keys, "payload": payload}},
 	}}
 	data, _ := json.Marshal(row)
@@ -41,7 +51,7 @@ func aboutFormFixture(text string, skills []string) string {
 
 func TestAboutNativeSavePreservesSkillsAndLocationAndRequiresReadback(t *testing.T) {
 	const replacement = "Build complete products.\nAutomate publishing and marketing."
-	for _, scenario := range []string{"preview", "apply", "wrong-owner", "stale-form", "timeout", "error-receipt", "ignored-save", "changed-location", "changed-skills"} {
+	for _, scenario := range []string{"preview", "apply", "wrong-owner", "stale-form", "timeout", "error-receipt", "ignored-save", "changed-location", "changed-skills", "state-seeded-skills", "conflicting-skill-seed"} {
 		t.Run(scenario, func(t *testing.T) {
 			current, location := "Existing About", "Existing location"
 			skills := []string{"ProfileSkill:1", "ProfileSkill:2"}
@@ -70,7 +80,14 @@ func TestAboutNativeSavePreservesSkillsAndLocationAndRequiresReadback(t *testing
 					if scenario == "stale-form" {
 						text = "Concurrent edit"
 					}
-					return jsonResponse([]byte(aboutFormFixture(text, skills))), nil
+					var seed []string
+					switch scenario {
+					case "state-seeded-skills":
+						seed = skills
+					case "conflicting-skill-seed":
+						seed = []string{"ProfileSkill:2"}
+					}
+					return jsonResponse([]byte(aboutFormFixture(text, skills, seed))), nil
 				case "/in/example-person/edit/intro/":
 					return jsonResponse([]byte(headlineFormFixture("Software engineer", location))), nil
 				case "/flagship-web/rsc-action/actions/server-request":
@@ -114,9 +131,9 @@ func TestAboutNativeSavePreservesSkillsAndLocationAndRequiresReadback(t *testing
 			ref, _ := parseProfile("example-person")
 			spec := profileFormSpec{path: "edit/forms/summary/new/", screen: "com.linkedin.sdui.flagshipnav.profile.ProfileAboutForm", initialRequest: saveAbout, saveRequest: saveAbout, fieldRequest: saveAbout}
 			result, err := client.editProfileForm(context.Background(), ref, spec, map[string]any{"about": replacement}, scenario != "preview", t.TempDir())
-			wantError := map[string]string{"wrong-owner": "signed-in owner", "stale-form": "differs from current profile", "timeout": "outcome uncertain", "error-receipt": "error-free completion", "ignored-save": "did not match", "changed-location": "intro fields changed", "changed-skills": "unrequested form fields changed"}[scenario]
+			wantError := map[string]string{"wrong-owner": "signed-in owner", "stale-form": "differs from current profile", "timeout": "outcome uncertain", "error-receipt": "error-free completion", "ignored-save": "did not match", "changed-location": "intro fields changed", "changed-skills": "unrequested form fields changed", "conflicting-skill-seed": "0 distinct initial lists"}[scenario]
 			wantPosts := 1
-			if scenario == "preview" || scenario == "wrong-owner" || scenario == "stale-form" {
+			if scenario == "preview" || scenario == "wrong-owner" || scenario == "stale-form" || scenario == "conflicting-skill-seed" {
 				wantPosts = 0
 			}
 			if posts != wantPosts {
@@ -134,7 +151,7 @@ func TestAboutNativeSavePreservesSkillsAndLocationAndRequiresReadback(t *testing
 			if scenario == "preview" && (result.Applied || result.Verified) {
 				t.Fatal("preview claimed a saved profile")
 			}
-			if scenario == "apply" {
+			if scenario == "apply" || scenario == "state-seeded-skills" {
 				if !result.Applied || !result.Verified {
 					t.Fatalf("save not verified: %+v", result)
 				}

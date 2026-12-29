@@ -68,6 +68,34 @@ func LoadPostImage(path string) (*PostImage, error) {
 }
 func (i *PostImage) Reader() io.Reader { return bytes.NewReader(i.data) }
 
+// VerifyFile confirms the browser-uploaded file still matches the frozen
+// bytes approved in the preview.
+func (i *PostImage) VerifyFile() error {
+	if i == nil {
+		return fmt.Errorf("image upload requires an image")
+	}
+	f, err := os.Open(i.Path)
+	if err != nil {
+		return fmt.Errorf("re-open image %q: %w", i.Path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat image %q: %w", i.Path, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(i.Size) {
+		return fmt.Errorf("image file %q changed since it was loaded; preview and approve again", i.Path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(i.Size)+1))
+	if err != nil {
+		return fmt.Errorf("re-read image %q: %w", i.Path, err)
+	}
+	if len(data) != i.Size || !bytes.Equal(data, i.data) {
+		return fmt.Errorf("image file %q changed since it was loaded; preview and approve again", i.Path)
+	}
+	return nil
+}
+
 type ImageUpload struct {
 	Image            *PostImage
 	fileID, uploadID string

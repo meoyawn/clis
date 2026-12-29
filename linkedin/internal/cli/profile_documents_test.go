@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -25,10 +25,10 @@ func TestFullProfilePreservesCareerAndRelationshipEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls, readers atomic.Int32
-	bothReading := make(chan struct{})
-	client := linkedinClient{http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
+	calls := 0
+	var saved session
+	client := linkedinClient{session: session{LIAT: "synthetic", JSessionID: "ajax:synthetic"}, save: func(s session) error { saved = s; return nil }}
+	respond := func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/flagship-web/rsc-action/actions/component" {
 			var request struct {
 				ComponentID     string `json:"componentId"`
@@ -56,16 +56,6 @@ func TestFullProfilePreservesCareerAndRelationshipEvidence(t *testing.T) {
 		if r.URL.Path == "/voyager/api/identity/dash/profiles" {
 			return jsonResponse(fixture(t, "profile")), nil
 		}
-		if readers.Add(1) == 2 {
-			close(bothReading)
-		}
-		// Neither document can finish before the other starts. A sequential
-		// implementation times out here, independently proving real overlap.
-		select {
-		case <-bothReading:
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		}
 		switch r.URL.Path {
 		case "/in/example-person/":
 			return jsonResponse(overview), nil
@@ -76,7 +66,23 @@ func TestFullProfilePreservesCareerAndRelationshipEvidence(t *testing.T) {
 			return jsonResponse(experience), nil
 		}
 		return nil, fmt.Errorf("unnecessary request: %s", r.URL)
-	})}}
+	}
+	// Every response rotates a cookie. A request carrying an older value, or an
+	// older value saved last, is how a stale session gets ended by LinkedIn.
+	client.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if calls > 0 {
+			if cookie, err := r.Cookie("lidc"); err != nil || cookie.Value != fmt.Sprint("rotation-", calls) {
+				return nil, fmt.Errorf("%s did not carry rotation %d", r.URL.Path, calls)
+			}
+		}
+		calls++
+		client.lastRequestAt = time.Time{}
+		resp, err := respond(r)
+		if err == nil {
+			resp.Header.Set("Set-Cookie", fmt.Sprintf("lidc=rotation-%d; Domain=.linkedin.com; Path=/; Secure", calls))
+		}
+		return resp, err
+	})}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	result, _, err := client.fullProfile(ctx, profileRef{Slug: "example-person"})
@@ -87,8 +93,11 @@ func TestFullProfilePreservesCareerAndRelationshipEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls.Load() != 4 || readers.Load() != 2 || result.Name != "Example Person" || result.FetchedAt == "" {
-		t.Fatalf("wrong profile identity, provenance, or request budget: calls=%d result=%+v", calls.Load(), result)
+	if !strings.Contains(formatCookiePairs(saved.cookiePairs(&url.URL{Scheme: "https", Host: "www.linkedin.com", Path: "/"})), "lidc=rotation-4") {
+		t.Error("the last rotated cookie was not saved")
+	}
+	if calls != 4 || result.Name != "Example Person" || result.FetchedAt == "" {
+		t.Fatalf("wrong profile identity, provenance, or request budget: calls=%d result=%+v", calls, result)
 	}
 	for _, want := range []string{"Angel Investor", "SyntheticBase", "Jan 2025 - Present", "Backed the developer", "2017 - 2021", "first production service", "https://example.org/project", "https://example.org/api", "https://example.org/site", "source_url", "You both worked at Example Mobility", "Example worked at Example Mobility after you started", "Message with Premium", "https://www.linkedin.com/messaging/compose/"} {
 		if !strings.Contains(string(encoded), want) {
@@ -113,36 +122,28 @@ func TestFullProfilePreservesCareerAndRelationshipEvidence(t *testing.T) {
 	}
 }
 
-func TestFullProfileRateLimitCancelsSiblingWithoutRetry(t *testing.T) {
-	var calls atomic.Int32
-	experienceStarted := make(chan struct{})
-	client := linkedinClient{http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
+func TestFullProfileStopsAtRateLimitWithoutRetry(t *testing.T) {
+	calls := 0
+	client := linkedinClient{}
+	client.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		client.lastRequestAt = time.Time{}
 		switch r.URL.Path {
 		case "/voyager/api/identity/dash/profiles":
 			return jsonResponse(fixture(t, "profile")), nil
 		case "/in/example-person/":
-			select {
-			case <-experienceStarted:
-			case <-r.Context().Done():
-				return nil, r.Context().Err()
-			}
 			response := jsonResponse(nil)
 			response.StatusCode = http.StatusTooManyRequests
 			response.Header.Set("Retry-After", "60")
 			return response, nil
-		case "/in/example-person/details/experience/":
-			close(experienceStarted)
-			<-r.Context().Done()
-			return nil, r.Context().Err()
 		}
 		return nil, fmt.Errorf("unexpected request: %s", r.URL)
-	})}}
+	})}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	result, _, err := client.fullProfile(ctx, profileRef{Slug: "example-person"})
-	if err == nil || !strings.Contains(err.Error(), "429") || calls.Load() != 3 || result.Name != "" {
-		t.Fatalf("rate-limited batch retried or returned success: calls=%d result=%+v err=%v", calls.Load(), result, err)
+	if err == nil || !strings.Contains(err.Error(), "429") || calls != 2 || result.Name != "" {
+		t.Fatalf("rate-limited read retried or returned success: calls=%d result=%+v err=%v", calls, result, err)
 	}
 }
 

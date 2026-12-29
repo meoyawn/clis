@@ -33,9 +33,12 @@ func projectFormFixture(fields map[string]any) string {
 }
 
 func TestProjectCreateUsesNativeDatesAndRequiresANewVerifiedProject(t *testing.T) {
-	for _, scenario := range []string{"preview", "apply", "duplicate", "wrong-save-owner", "wrong-date", "missing-readback"} {
+	for _, scenario := range []string{"preview", "apply", "undated", "duplicate", "wrong-save-owner", "wrong-date", "missing-readback"} {
 		t.Run(scenario, func(t *testing.T) {
 			draft := profileProjectDraft{Name: "Example experiment", Description: "Published experiment with a linked report.", Start: "2026-08", End: "2026-09"}
+			if scenario == "undated" {
+				draft.Start, draft.End = "", ""
+			}
 			changes, err := draft.fields()
 			if err != nil {
 				t.Fatal(err)
@@ -99,6 +102,10 @@ func TestProjectCreateUsesNativeDatesAndRequiresANewVerifiedProject(t *testing.T
 						values[state["key"].(string)] = state["value"]
 					}
 					want := map[string]any{"syntheticProjectFormname": "Example experiment", "syntheticProjectFormdescription": "Published experiment with a linked report.", "syntheticProjectFormcurrentlyWorking": "Unchecked", "syntheticProjectFormassociateId": "", "ProjectFormstartDate": map[string]any{"$type": "proto.sdui.common.Date", "day": float64(0), "month": float64(8), "year": float64(2026)}, "ProjectFormendDate": map[string]any{"$type": "proto.sdui.common.Date", "day": float64(0), "month": float64(9), "year": float64(2026)}}
+					if scenario == "undated" {
+						blank := map[string]any{"$type": "proto.sdui.common.Date", "day": float64(0), "month": float64(0), "year": float64(0)}
+						want["ProjectFormstartDate"], want["ProjectFormendDate"] = blank, blank
+					}
 					if !reflect.DeepEqual(values, want) {
 						t.Fatalf("native save lost project fields or dates: %v", values)
 					}
@@ -129,7 +136,8 @@ func TestProjectCreateUsesNativeDatesAndRequiresANewVerifiedProject(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.Verified != (scenario == "apply") || result.Applied != (scenario == "apply") {
+			saved := scenario == "apply" || scenario == "undated"
+			if result.Verified != saved || result.Applied != saved {
 				t.Fatalf("incorrect creation status: %+v", result)
 			}
 		})

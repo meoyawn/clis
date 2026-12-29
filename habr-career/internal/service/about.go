@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"mime/multipart"
-	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -88,31 +87,8 @@ func (c *Client) postAbout(ctx context.Context, id domain.ResumeID, fields url.V
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, Origin+personalPath, &body)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Content-Type", writer.FormDataContentType())
-	request.Header.Set("Accept", "text/html")
-	request.Header.Set("Origin", Origin)
-	request.Header.Set("Referer", Origin+personalPath+"/edit")
-	response, err := c.http.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusOK {
-		return nil
-	}
-	if response.StatusCode == http.StatusFound || response.StatusCode == http.StatusSeeOther {
-		location := response.Header.Get("Location")
-		next, err := request.URL.Parse(location)
-		if location != "" && err == nil && next.Scheme == "https" && next.Host == "career.habr.com" && next.User == nil &&
-			(next.Path == "/"+id.String() || next.Path == "/profile" || next.Path == personalPath+"/edit" || next.Path == personalPath) {
-			return nil
-		}
-	}
-	return &HTTPError{Method: http.MethodPost, URL: Origin + personalPath, Status: response.StatusCode, RetryAfter: response.Header.Get("Retry-After")}
+	return c.postDocument(ctx, personalPath, personalPath+"/edit", writer.FormDataContentType(), &body,
+		"/"+id.String(), "/profile", personalPath+"/edit", personalPath)
 }
 
 func (c *Client) aboutReadback(ctx context.Context, id domain.ResumeID, description string) (url.Values, *Resume, error) {

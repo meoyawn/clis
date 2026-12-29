@@ -358,3 +358,187 @@ func TestInvalidRequestsStayOffline(t *testing.T) {
 		t.Fatalf("invalid filter reached the network: %v", err)
 	}
 }
+
+func newServedClient(t *testing.T, session Session, handler http.HandlerFunc) (*Client, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewClient(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.http.Transport = localTransport{destination: destination, upstream: client.http.Transport}
+	return client, &requests
+}
+
+func TestChallengeRenewsThroughWebviewAndRetriesOnce(t *testing.T) {
+	session := Session{Version: 1, Browser: "firefox", ImportedAt: time.Now().UTC(), Cookies: []Cookie{
+		{Name: "__ddg2_", Value: "stale", Domain: ".megastroy.com", Path: "/"},
+	}}
+	var renewals atomic.Int32
+	client, requests := newServedClient(t, session, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/products/416479" {
+			t.Errorf("unexpected request: %s", r.URL)
+			return
+		}
+		if cookie, err := r.Cookie("__ddg2_"); err != nil || cookie.Value != "fresh2" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		for name, want := range map[string]string{"__ddg1_": "fresh1", "__ddg5_": "fresh5", "__ddg8_": "fresh8"} {
+			if cookie, err := r.Cookie(name); err != nil || cookie.Value != want {
+				t.Errorf("renewal cookie %s = %q, %v; want %q", name, cookie, err, want)
+			}
+		}
+		ids := map[string]bool{}
+		for _, cookie := range r.Cookies() {
+			if cookie.Name == "__ddgid_" {
+				ids[cookie.Value] = true
+			}
+		}
+		if !ids["id-one"] || !ids["id-two"] {
+			t.Errorf("multi-domain renewed cookies not sent: %v", ids)
+		}
+		for _, cookie := range r.Cookies() {
+			if cookie.Name == "PHPSESSID" || cookie.Name == "__ddg7_" {
+				t.Errorf("disallowed renewed cookie reached the site: %s", cookie.Name)
+			}
+		}
+		_, _ = w.Write([]byte(fixture(t, "details")))
+	})
+	client.SetRenewProtection(func(context.Context) ([]*http.Cookie, error) {
+		if renewals.Add(1) > 1 {
+			t.Error("web view renewal ran more than once")
+		}
+		expires := time.Now().Add(time.Hour)
+		return []*http.Cookie{
+			{Name: "__ddg1_", Value: "fresh1", Domain: ".megastroy.com", Path: "/", Expires: expires, Secure: true, HttpOnly: true}, // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddg2_", Value: "fresh2", Domain: ".megastroy.com", Path: "/", Expires: expires, Secure: true, HttpOnly: true}, // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddg5_", Value: "fresh5", Domain: "kazan.megastroy.com", Path: "/"},                                            // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddg8_", Value: "fresh8", Domain: ".megastroy.com", Path: "/"},                                                 // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddgid_", Value: "id-one", Domain: ".megastroy.com", Path: "/"},                                                // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddgid_", Value: "id-two", Domain: "kazan.megastroy.com", Path: "/"},                                           // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+			{Name: "__ddg7_", Value: "disallowed", Domain: ".megastroy.com", Path: "/"},                                             // #nosec G124 -- Must not be persisted or sent.
+			{Name: "PHPSESSID", Value: "account-session", Domain: ".megastroy.com", Path: "/"},                                      // #nosec G124 -- Must not be persisted or sent.
+			{Name: "__ddg1_", Value: "foreign", Domain: ".example.com", Path: "/"},                                                  // #nosec G124 -- Must be ignored.
+		}, nil
+	})
+	result, err := client.Details(context.Background(), "416479")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.HTTPRequests != 2 || requests.Load() != 2 || renewals.Load() != 1 {
+		t.Fatalf("requests=%d client=%d renewals=%d", requests.Load(), client.requests, renewals.Load())
+	}
+	cookies := client.Session().Cookies
+	if len(cookies) != 6 {
+		t.Fatalf("client session did not keep the full anonymous renewal set: %+v", cookies)
+	}
+	for _, c := range cookies {
+		if c.Value == "stale" || c.Value == "disallowed" || c.Value == "account-session" || c.Value == "foreign" {
+			t.Fatalf("disallowed or stale cookie kept after renewal: %+v", c)
+		}
+	}
+}
+
+func TestChallengeRenewalFailureAndRejectedRetry(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		challenge bool
+		fresh     []*http.Cookie
+		freshErr  error
+		want      string
+	}{
+		{"renewal failure", true, nil, errors.New("web view could not run"), "web view could not run"},
+		{"renewed rejected", true, []*http.Cookie{{Name: "__ddg2_", Value: "fresh", Path: "/"}}, nil, "renewed DDoS-Guard cookies were rejected too"}, // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
+		{"invalid renewal", true, []*http.Cookie{{Name: "PHPSESSID", Value: "private", Path: "/"}}, nil, "no fresh DDoS-Guard clearance cookies"},     // #nosec G124 -- Synthetic invalid renewal cookie.
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			session := Session{Version: 1, Browser: "firefox", ImportedAt: time.Now().UTC(), Cookies: []Cookie{
+				{Name: "__ddg2_", Value: "stale", Domain: ".megastroy.com", Path: "/"},
+			}}
+			var renewals atomic.Int32
+			client, requests := newServedClient(t, session, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+			})
+			client.SetRenewProtection(func(context.Context) ([]*http.Cookie, error) {
+				if renewals.Add(1) > 1 {
+					t.Error("renewal ran more than once")
+				}
+				return tt.fresh, tt.freshErr
+			})
+			_, err := client.Details(context.Background(), "416479")
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "megastroy auth import --browser firefox") || strings.Contains(err.Error(), "ardia") {
+				t.Fatalf("unexpected failure: %v", err)
+			}
+			var blocked *DDoSGuardError
+			if !errors.As(err, &blocked) || blocked.Browser != "firefox" || blocked.URL != Origin+"/products/416479" {
+				t.Fatalf("unexpected DDoS-Guard classification: %+v", blocked)
+			}
+			wantRequests := int32(2)
+			if tt.freshErr != nil || len(tt.fresh) == 0 || tt.fresh[0].Name == "PHPSESSID" {
+				wantRequests = 1
+			}
+			if requests.Load() != wantRequests || client.requests != int(wantRequests) || renewals.Load() != 1 {
+				t.Fatalf("requests=%d client=%d renewals=%d", requests.Load(), client.requests, renewals.Load())
+			}
+		})
+	}
+}
+
+func TestChallengeWithoutRenewerNamesSavedBrowser(t *testing.T) {
+	for _, browser := range []string{"chrome", "firefox", "", "unknown"} {
+		t.Run(browser, func(t *testing.T) {
+			client, requests := servedClient(t, "<title>DDoS-Guard</title>", 200, nil, nil)
+			client.session.Browser = browser
+			err := client.Probe(context.Background())
+			want := "megastroy auth import --browser <browser>"
+			if known := BrowserGuidance(browser); known != "<browser>" {
+				want = "megastroy auth import --browser " + known
+			}
+			var blocked *DDoSGuardError
+			if err == nil || !errors.As(err, &blocked) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "ardia") || strings.Contains(err.Error(), "wait") {
+				t.Fatalf("saved browser guidance is misleading: %v", err)
+			}
+			if requests.Load() != 1 || client.requests != 1 {
+				t.Fatalf("challenge retried without a renewer: requests=%d client=%d", requests.Load(), client.requests)
+			}
+		})
+	}
+}
+
+func TestChallengeRenewsAtMostOncePerClient(t *testing.T) {
+	session := Session{Version: 1, Browser: "chrome", ImportedAt: time.Now().UTC()}
+	client, _ := newServedClient(t, session, func(w http.ResponseWriter, _ *http.Request) {})
+	var renewals atomic.Int32
+	client.SetRenewProtection(func(context.Context) ([]*http.Cookie, error) {
+		renewals.Add(1)
+		return []*http.Cookie{{Name: "__ddg2_", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewal cookie.
+	})
+	if err := client.renew(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.renew(context.Background()); err == nil || !strings.Contains(err.Error(), "renewed") || renewals.Load() != 1 {
+		t.Fatalf("second renewal was not refused: renewals=%d err=%v", renewals.Load(), err)
+	}
+}
+
+func TestUnchallengedRequestsNeverStartWebview(t *testing.T) {
+	client, requests := servedClient(t, fixture(t, "details"), 200, nil, nil)
+	client.SetRenewProtection(func(context.Context) ([]*http.Cookie, error) {
+		t.Error("web view used without a challenge")
+		return nil, errors.New("unexpected renewal")
+	})
+	result, err := client.Details(context.Background(), "416479")
+	if err != nil || result.HTTPRequests != 1 || requests.Load() != 1 || client.requests != 1 {
+		t.Fatalf("ordinary details failed or renewed: result=%+v requests=%d err=%v", result, requests.Load(), err)
+	}
+}

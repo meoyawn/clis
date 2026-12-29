@@ -121,14 +121,17 @@ func TestSearchMatchesActualGoOrGolangTags(t *testing.T) {
 
 func TestSearchNativeQueryAndCriteria(t *testing.T) {
 	const text = `NAME:(Go OR Golang) AND DESCRIPTION:"backend platform" NOT intern prefix* "near words"~5 ^COMPANY_NAME:Example !id:(123)`
-	for _, scenario := range []string{"query", "next-page", "explicit-areas", "empty", "unknown-format", "wrong-area", "wrong-remote", "rewritten-text", "wrong-page", "wrong-size", "missing-list", "duplicate", "nonremote", "unmarked-anonymous", "bad-next"} {
+	for _, scenario := range []string{"query", "next-page", "explicit-areas", "numeric-areas", "empty", "unknown-format", "wrong-area", "wrong-requested-area", "wrong-remote", "rewritten-text", "wrong-page", "wrong-size", "missing-list", "duplicate", "nonremote", "unmarked-anonymous", "bad-next"} {
 		t.Run(scenario, func(t *testing.T) {
 			options := domain.VacancySearchOptions{Text: text, Remote: true, PerPage: 20}
 			if scenario == "unknown-format" {
 				options.Remote = false
 			}
-			if scenario == "explicit-areas" {
+			switch scenario {
+			case "explicit-areas", "numeric-areas":
 				options.Areas = []string{"1", "2"}
+			case "wrong-requested-area":
+				options.Areas = []string{"88"}
 			}
 			if scenario == "next-page" {
 				options.Page = 1
@@ -153,6 +156,9 @@ func TestSearchNativeQueryAndCriteria(t *testing.T) {
 					list["paging"] = hh.Object{"next": hh.Object{"page": 2, "disabled": false}}
 				case "explicit-areas":
 					criteria["area"] = []any{"2", "1"}
+				case "numeric-areas":
+					// HH search response, 28 Dec 2026: area IDs are JSON numbers.
+					criteria["area"] = []any{2, 1}
 				case "empty":
 					list["vacancies"], list["totalResults"], list["paging"] = []any{}, 0, nil
 				case "unknown-format":
@@ -161,6 +167,8 @@ func TestSearchNativeQueryAndCriteria(t *testing.T) {
 					row["workFormats"] = []any{hh.Object{}}
 				case "wrong-area":
 					criteria["area"] = []any{"88"}
+				case "wrong-requested-area":
+					criteria["area"] = []any{1}
 				case "wrong-remote":
 					criteria["work_format"] = []any{}
 				case "rewritten-text":
@@ -188,9 +196,12 @@ func TestSearchNativeQueryAndCriteria(t *testing.T) {
 			if requests != 1 {
 				t.Fatalf("query without skill filters must use one GET, got %d", requests)
 			}
-			if scenario != "query" && scenario != "next-page" && scenario != "explicit-areas" && scenario != "empty" && scenario != "unknown-format" {
+			if scenario != "query" && scenario != "next-page" && scenario != "explicit-areas" && scenario != "numeric-areas" && scenario != "empty" && scenario != "unknown-format" {
 				if err == nil || result != nil {
 					t.Fatalf("unverified search accepted: %+v, %v", result, err)
+				}
+				if options.Areas != nil && !strings.Contains(err.Error(), "area criteria [1] do not match requested areas [88]") {
+					t.Fatalf("area mismatch stopped for another reason: %v", err)
 				}
 				return
 			}
@@ -211,6 +222,56 @@ func TestSearchNativeQueryAndCriteria(t *testing.T) {
 			}
 			if scenario == "next-page" && (result.Page != 1 || result.NextPage == nil || *result.NextPage != 2) {
 				t.Fatalf("wrong zero-based continuation: %+v", result)
+			}
+		})
+	}
+}
+
+// HH search responses, 28 Dec 2026: a page can carry @isAdv vacancies on top of
+// items_on_page. They match the query and are not repeated as regular rows.
+func TestSearchKeepsAdvertisedVacanciesBeyondPageSize(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		ads, regular int
+		valid        bool
+	}{
+		{"ads-above-full-page", 3, 5, true},
+		{"ads-within-short-page", 1, 1, true},
+		{"too-many-regular", 0, 6, false},
+		{"too-many-regular-with-ads", 3, 6, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var rows []any
+			var want []string
+			for i := range scenario.ads + scenario.regular {
+				row := searchRow(101+i, "Lawyer")
+				if i < scenario.ads {
+					row["@isAdv"] = true
+				}
+				rows = append(rows, row)
+				want = append(want, fmt.Sprintf("%d ad=%t", 101+i, i < scenario.ads))
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(searchPage("NAME:lawyer", rows, 5))
+			}))
+			defer server.Close()
+			base, _ := url.Parse(server.URL)
+			result, err := hh.NewClient(server.Client(), base).SearchVacancies(context.Background(), domain.VacancySearchOptions{Text: "NAME:lawyer", Remote: true, PerPage: 5})
+			if !scenario.valid {
+				if err == nil || result != nil || !strings.Contains(err.Error(), "invalid vacancy list") {
+					t.Fatalf("oversized page accepted or stopped for another reason: %+v, %v", result, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, item := range result.Vacancies {
+				got = append(got, fmt.Sprintf("%s ad=%t", item.ID, item.IsAd))
+			}
+			if !reflect.DeepEqual(got, want) || result.ScannedCandidates != len(rows) {
+				t.Fatalf("advertised vacancies lost or mislabelled: got %v, want %v, scanned %d", got, want, result.ScannedCandidates)
 			}
 		})
 	}

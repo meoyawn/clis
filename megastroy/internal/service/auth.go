@@ -37,6 +37,15 @@ func Edge() Browser              { return Browser{edgeBrowser} }
 func Safari() Browser            { return Browser{safariBrowser} }
 func Ardia() Browser             { return Browser{ardiaBrowser} }
 func (b Browser) String() string { return b.value }
+
+// BrowserGuidance returns a known saved browser name for recovery messages,
+// or a generic placeholder when the stored metadata is unavailable.
+func BrowserGuidance(value string) string {
+	if browser, err := NewBrowserFromValue(strings.ToLower(strings.TrimSpace(value))); err == nil {
+		return browser.String()
+	}
+	return "<browser>"
+}
 func NewBrowserFromValue(value string) (Browser, error) {
 	switch value {
 	case chromeBrowser:
@@ -161,7 +170,7 @@ func (a AuthStore) Load() (Session, error) {
 		return Session{}, fmt.Errorf("inspect auth store: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return Session{}, fmt.Errorf("auth store %q must be a regular owner-only file; re-import with megastroy auth import --browser ardia", a.Path)
+		return Session{}, fmt.Errorf("auth store %q must be a regular owner-only file; re-import with megastroy auth import --browser <browser>", a.Path)
 	}
 	f, err := os.Open(a.Path)
 	if err != nil {
@@ -174,7 +183,7 @@ func (a AuthStore) Load() (Session, error) {
 	}
 	var session Session
 	if len(b) > maxSessionBytes || json.Unmarshal(b, &session) != nil || session.Version != 1 || session.ImportedAt.IsZero() || len(session.Cookies) == 0 || strings.ContainsAny(session.UserAgent, "\r\n") {
-		return Session{}, fmt.Errorf("invalid auth store %q; re-import with megastroy auth import --browser ardia", a.Path)
+		return Session{}, fmt.Errorf("invalid auth store %q; re-import with megastroy auth import --browser <browser>", a.Path)
 	}
 	for _, c := range session.Cookies {
 		if !c.valid() {
@@ -307,6 +316,9 @@ type AuthStatus struct {
 	UsableCookieCount int        `json:"usable_cookie_count"`
 	CookieNames       []string   `json:"cookie_names"`
 	NextExpiry        *time.Time `json:"next_expiry"`
+	Verified          bool       `json:"verified"`
+	CheckedAt         *time.Time `json:"checked_at,omitempty"`
+	HTTPRequests      int        `json:"http_requests"`
 	Warnings          []string   `json:"warnings,omitempty"`
 }
 
@@ -324,7 +336,7 @@ func (s Session) status(path string, now time.Time) *AuthStatus {
 	}
 	slices.Sort(status.CookieNames)
 	if status.UsableCookieCount == 0 {
-		status.Warnings = append(status.Warnings, "No usable saved cookies; run megastroy auth import --browser ardia")
+		status.Warnings = append(status.Warnings, "No usable saved cookies; run megastroy auth import --browser "+BrowserGuidance(s.Browser))
 	}
 	return status
 }
@@ -335,4 +347,169 @@ func (a AuthStore) Status() (*AuthStatus, error) {
 		return nil, err
 	}
 	return s.status(a.Path, time.Now()), nil
+}
+
+// freshCookieSet validates the anonymous DDoS-Guard cookies received from the
+// hidden web view. It keeps the full valid anonymous set because the catalog
+// rejects requests carrying only one or two of these cookies.
+func freshCookieSet(fresh []*http.Cookie, now time.Time) ([]Cookie, []*http.Cookie, error) {
+	var stored []Cookie
+	var picked []*http.Cookie
+	index := make(map[string]int)
+	ready := false
+	for _, h := range fresh {
+		if h == nil || h.Value == "" || !slices.Contains(anonymousCookieNames, h.Name) || h.MaxAge < 0 {
+			continue
+		}
+		domain := h.Domain
+		if domain == "" {
+			domain = "kazan.megastroy.com"
+		}
+		path := h.Path
+		if path == "" {
+			path = "/"
+		}
+		if path != "/" {
+			continue
+		}
+		var expires *time.Time
+		if h.MaxAge > 0 {
+			value := now.Add(time.Duration(h.MaxAge) * time.Second).UTC()
+			expires = &value
+		} else if !h.Expires.IsZero() {
+			value := h.Expires.UTC()
+			if !value.After(now) {
+				continue
+			}
+			expires = &value
+		}
+		c := Cookie{Name: h.Name, Value: h.Value, Domain: domain, Path: "/", Expires: expires, Secure: h.Secure, HTTPOnly: h.HttpOnly}
+		if !c.valid() {
+			continue
+		}
+		key := c.Name + "\x00" + strings.TrimPrefix(strings.ToLower(c.Domain), ".")
+		out := freshHTTPCookie(c)
+		if i, ok := index[key]; ok {
+			stored[i] = c
+			picked[i] = out
+			continue
+		}
+		index[key] = len(stored)
+		stored = append(stored, c)
+		picked = append(picked, out)
+		if c.Name == "__ddg1_" || c.Name == "__ddg2_" {
+			ready = true
+		}
+	}
+	if !ready {
+		return nil, nil, errors.New("the web view received no fresh DDoS-Guard clearance cookies")
+	}
+	return stored, picked, nil
+}
+
+func freshHTTPCookie(c Cookie) *http.Cookie {
+	h := &http.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: "/", Secure: c.Secure, HttpOnly: c.HTTPOnly} // #nosec G124 -- Validated renewal cookie for the invocation-local jar, not a server Set-Cookie.
+	if c.Expires != nil {
+		h.Expires = *c.Expires
+	}
+	return h
+}
+
+// Renewer wraps a web-view renewal fetch and persists the fresh anonymous
+// cookie set through the store before the client retries.
+func (a AuthStore) Renewer(current Session, fetch func(context.Context) ([]*http.Cookie, error)) func(context.Context) ([]*http.Cookie, error) {
+	return func(ctx context.Context) ([]*http.Cookie, error) {
+		if fetch == nil {
+			return nil, errors.New("DDoS-Guard renewal is not available")
+		}
+		fresh, err := fetch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return a.Renew(ctx, current, fresh)
+	}
+}
+
+// Renew persists the full valid anonymous cookie set from the web view while
+// preserving imported metadata. A newer import made while this command ran is
+// left untouched; the fresh cookies remain usable for the current invocation.
+func (a AuthStore) Renew(ctx context.Context, current Session, fresh []*http.Cookie) ([]*http.Cookie, error) {
+	if a.Path == "" {
+		return nil, fmt.Errorf("auth store path must not be empty")
+	}
+	stored, picked, err := freshCookieSet(fresh, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	latest, err := a.Load()
+	if err != nil {
+		return nil, fmt.Errorf("reload auth store for renewal: %w", err)
+	}
+	if !latest.ImportedAt.Equal(current.ImportedAt) {
+		return picked, nil
+	}
+	latest.Cookies = stored
+	if err := a.Save(ctx, latest); err != nil {
+		return nil, fmt.Errorf("save renewed DDoS-Guard cookies: %w", err)
+	}
+	return picked, nil
+}
+
+// SaveIfCurrent saves a command's updated cookies unless a newer import
+// replaced the store while the command was running.
+func (a AuthStore) SaveIfCurrent(ctx context.Context, imported, current Session) error {
+	latest, err := a.Load()
+	if err != nil {
+		return err
+	}
+	if !latest.ImportedAt.Equal(imported.ImportedAt) {
+		return nil
+	}
+	return a.Save(ctx, current)
+}
+
+// Verify checks saved cookies with one protected homepage request (two when a
+// challenge renews through the web view once) and returns the updated status.
+func (a AuthStore) Verify(ctx context.Context, fetch func(context.Context) ([]*http.Cookie, error)) (*AuthStatus, error) {
+	session, err := a.Load()
+	if err != nil {
+		return nil, err
+	}
+	if len(session.HTTPCookies(time.Now())) == 0 {
+		return nil, fmt.Errorf("no usable saved DDoS-Guard cookies; run megastroy auth import --browser %s", BrowserGuidance(session.Browser))
+	}
+	client, err := NewClient(session)
+	if err != nil {
+		return nil, err
+	}
+	return a.verify(ctx, session, client, fetch)
+}
+
+func (a AuthStore) verify(ctx context.Context, session Session, client *Client, fetch func(context.Context) ([]*http.Cookie, error)) (*AuthStatus, error) {
+	if fetch != nil {
+		client.SetRenewProtection(a.Renewer(session, fetch))
+	}
+	checkErr := client.Probe(ctx)
+	if checkErr == nil {
+		if err := a.SaveIfCurrent(ctx, session, client.Session()); err != nil {
+			checkErr = fmt.Errorf("save renewed DDoS-Guard cookies: %w", err)
+		}
+	}
+	latest, loadErr := a.Load()
+	if loadErr != nil {
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		return nil, loadErr
+	}
+	now := time.Now().UTC()
+	status := latest.status(a.Path, now)
+	status.CheckedAt = &now
+	status.HTTPRequests = client.requests
+	if checkErr != nil {
+		status.Warnings = append(status.Warnings, "Online clearance check failed: "+checkErr.Error())
+		return status, checkErr
+	}
+	status.Verified = true
+	return status, nil
 }

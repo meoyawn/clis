@@ -22,8 +22,9 @@ Commands:
   experience link <person>   Add or replace an experience link card
   profile headline <person>  Preview or update your own profile headline
   profile about <person>     Preview or update your About section
-  profile project <person>   Preview or add a dated project
+  profile project <person>   Preview or add a project
   profile project-update <person>  Edit a project description and link card
+  profile project-delete <person>  Preview or delete one of your own projects
   profile education-cards <person>  Preview or update education link cards
   profile skill <person>     Preview or add a native skill
   messages read <person>      Read recent messages in a direct conversation
@@ -40,7 +41,7 @@ Commands:
   analytics summary           Read your profile and content analytics
   analytics compare <a> <b>    Compare two local analytics snapshots
   auth login                  Import browser cookies with SweetCookie
-  auth status                 Check saved cookies locally
+  auth status                 Check saved cookies or verify the session
   auth logout                 Remove saved cookies
   help [command]              Show help for a command
 
@@ -218,11 +219,11 @@ Examples:
 
 Default output adds sourced profile sections, full experience-page text,
 descriptions, dates, links and fetched_at. Three GETs:
-one identity API call, then two independent document reads using errgroup.
+one identity API call, then two document reads.
 When the exact profile exposes its deferred Highlights component, one additional
 read-only component POST adds shared-workplace/education evidence and labelled
 Message actions. Premium labels are retained; a button does not prove free access.
-The two document reads run concurrently; other CLI commands remain sequential.
+Requests run one at a time, so each carries the cookies LinkedIn last set.
 No browser scripts, contact-info overlay, messages, or analytics are executed.
 Absent lazy sections or further pagination are not treated as empty.
 Use people mutuals for verified introduction paths, not degree UI alternatives.
@@ -304,7 +305,7 @@ Usage:
 
 Commands:
   login                      Import cookies with SweetCookie
-  status                     Check saved cookies locally
+  status                     Check saved cookies; --online verifies the session
   logout                     Remove the local cookie copy
 
 Examples:
@@ -312,8 +313,10 @@ Examples:
   linkedin auth login --browser arc
   linkedin auth status
 
-Cookies are stored locally with restricted file permissions. Auth commands
-make no HTTP requests. Set LINKEDIN_CONFIG_DIR to choose the storage directory.
+Cookies are stored locally with restricted file permissions. login and logout,
+and status without --online, make no HTTP requests. Ardia-imported sessions use
+the live Ardia browser for authenticated requests; other sessions replay saved
+cookies. Set LINKEDIN_CONFIG_DIR to choose the storage directory.
 
 Run 'linkedin auth <command> --help' for options.
 `
@@ -402,19 +405,35 @@ Sign in at linkedin.com in your browser first. Import may prompt for Keychain
 or keyring access. Cookie JSON accepts an array or an object with a cookies array.
 Both li_at and JSESSIONID must belong to the same browser profile.
 
-Only those two cookies are saved. Output contains status, never cookie values.
+All unexpired LinkedIn cookies from that browser profile and container are saved.
+Sessions imported from Ardia execute authenticated requests in the live Ardia
+browser, which owns cookies, CSRF tokens, headers, and rotations; the saved
+snapshot is not replayed. Ardia must be running and signed in at linkedin.com,
+or the command stops without falling back to saved cookies. Other sessions
+replay saved cookies with Chrome-compatible TLS/HTTP2 and browser headers, and
+save cookie rotations atomically. Output contains status, never cookie values.
 `
 
-const statusHelp = `Check whether saved LinkedIn cookies exist and have expired.
+const statusHelp = `Check saved LinkedIn cookies or verify the session online.
 
 Usage:
-  linkedin auth status
+  linkedin auth status [--online]
 
 Options:
+      --online               Verify the session with one read-only LinkedIn
+                             API request (GET /voyager/api/me)
   -h, --help                 Show help
 
-Prints JSON with authenticated, source, and available expiry information.
-This is a local check; it does not verify the session with LinkedIn.
+Without --online this is a local check with no HTTP requests. It prints JSON
+with authenticated, source, and available expiry information.
+
+With --online, it reports verified, checked_at, http_requests, and the names of
+any cookies updated by the response (never cookie values). Snapshot-backed
+sessions report updated cookie names; Ardia sessions execute the request in the
+live browser, so rotations stay browser-side. An Ardia session can verify even
+when the local snapshot has expired, with a warning. A failed online check still
+prints status JSON, adds a warning, and exits nonzero with diagnostics on
+stderr.
 `
 
 const logoutHelp = `Remove the local copy of your LinkedIn cookies.
@@ -473,6 +492,8 @@ func writeHelp(w io.Writer, commands []string) error {
 		help = profileEditHelp
 	case "profile project-update":
 		help = projectUpdateHelp
+	case "profile project-delete":
+		help = projectDeleteHelp
 	case "profile education-cards":
 		help = educationCardsHelp
 	case "profile headline":

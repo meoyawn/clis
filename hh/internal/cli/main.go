@@ -80,6 +80,7 @@ Usage: hh [--profile Default] [--base-url https://kazan.hh.ru] COMMAND
       broader --text query to expand discovery; only exact tags qualify results.
       total_candidates and next_page refer to discovery, not skill-filtered matches.
       --page is zero-based (default 0); --per-page is 1..100 (default 20).
+      HH can add advertised vacancies beyond --per-page; they carry is_ad=true.
       --employer limits exact HH employer IDs and can be used without text.
       --professional-area resolves the category's current professional-role IDs
       from HH's native dictionary before searching; 11 is Information Technology.

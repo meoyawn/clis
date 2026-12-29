@@ -213,6 +213,11 @@ func (p postEditPlan) collectionIDs(id string) ([]any, error) {
 			lists[string(encoded)] = ids
 		})
 	}
+	if len(lists) == 0 {
+		if ids := p.seededSkillIDs(id); ids != nil {
+			return ids, nil
+		}
+	}
 	if len(lists) != 1 {
 		return nil, fmt.Errorf("collection %q has %d distinct initial lists", id, len(lists))
 	}
@@ -220,6 +225,26 @@ func (p postEditPlan) collectionIDs(id string) ([]any, error) {
 		return ids, nil
 	}
 	return nil, fmt.Errorf("collection %q has no initial list", id)
+}
+
+// seededSkillIDs reads top skills from form state when the collection carries no
+// inline items. Both states must agree, so a save cannot reorder or drop skills.
+func (p postEditPlan) seededSkillIDs(collectionID string) []any {
+	formID, ok := strings.CutSuffix(collectionID, "ReorderableSkillsFormBindings")
+	if !ok {
+		return nil
+	}
+	list := func(name string) []any {
+		value, _ := p.states[name+formID]["value"].(map[string]any)
+		wrapped, _ := value["stringListValue"].(map[string]any)
+		ids, _ := wrapped["stringValues"].([]any)
+		return ids
+	}
+	seed := list("skillsCollectionIds")
+	if !reflect.DeepEqual(seed, list("initialSkills")) {
+		return nil
+	}
+	return seed
 }
 
 func setProfileState(form postEditPlan, key string, value any) error {

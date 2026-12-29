@@ -98,6 +98,11 @@ func (c *linkedinClient) preparePostVideo(ctx context.Context, video *service.Po
 		}
 		return result, c.waitPostVideo(ctx, result.URN, base)
 	}
+	if c.browserBacked {
+		if err := video.VerifyFile(); err != nil {
+			return result, err
+		}
+	}
 	f, err := os.OpenFile(base+".attempt.json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return result, fmt.Errorf("reserve video upload; inspect existing %q before retrying: %w", base, err)
@@ -143,7 +148,11 @@ func (c *linkedinClient) preparePostVideo(ctx context.Context, video *service.Po
 		if err != nil {
 			return result, err
 		}
-		resp, err := c.request(ctx, http.MethodPut, u.RequestURI(), reader, headers)
+		uploadBody := reader
+		if c.browserBacked {
+			uploadBody = &requestFileBody{reader: reader, path: video.Path, first: int64(part.FirstByte), last: int64(part.LastByte)}
+		}
+		resp, err := c.request(ctx, http.MethodPut, u.RequestURI(), uploadBody, headers)
 		if err != nil {
 			return result, fmt.Errorf("video part %d upload failed; inspect %q: %w", i, base, err)
 		}

@@ -44,16 +44,42 @@ same signed-in browser profile. Browser import may prompt for Keychain/keyring
 access. `ardia` (macOS only) is read through the workspace's shared `ardia`
 module; its `--profile` names an Ardia profile directory, default `Default`.
 Without `--browser`, login tries Ardia first, then SweetCookie's default
-browsers. Only those two cookies are saved, in `cookies.json` under the OS user
-configuration directory's `linkedin` folder (on macOS,
+browsers. All unexpired LinkedIn cookies from that same browser profile and
+container are saved, not just the two authentication cookies, in `cookies.json`
+under the OS user configuration directory's `linkedin` folder (on macOS,
 `~/Library/Application Support/linkedin`). The directory is mode `0700`, and
 the file is mode `0600`. Set `LINKEDIN_CONFIG_DIR` to choose another directory.
 
-Auth commands work locally without HTTP calls. `auth status` checks whether the
-saved cookies exist and have expired; it does not validate them with LinkedIn.
+Sessions imported from Ardia (`--browser ardia`, or auto-selected Ardia)
+execute authenticated requests inside the running Ardia browser. The live
+browser supplies its own cookies, CSRF token, headers, and origin, so cookie
+rotations stay in the browser jar; the saved snapshot is not replayed or
+rewritten. Ardia must be running and signed in at linkedin.com. If it is
+unavailable, or a request is redirected or challenged, the command stops
+without falling back to saved cookies or retrying. Complete any sign-in or
+checkpoint in Ardia and retry, or re-import another browser session.
+
+Other browser and cookie-file imports (`chrome`, `arc`, `--cookies-file`, etc.)
+replay the saved LinkedIn cookies with Chrome-compatible TLS and HTTP/2
+fingerprints and browser headers. Cookie values rotated by LinkedIn responses
+are written back atomically to `cookies.json`, so the CLI and your browser stay
+on the same session instead of one invalidating the other.
+
+`auth login`, `auth logout`, and `auth status` without `--online` work locally
+without HTTP calls. Local `auth status` checks whether the saved cookies exist
+and have expired. `auth status --online` verifies the session with one
+read-only `GET /voyager/api/me` request and reports `verified`, `checked_at`,
+`http_requests`, and the names of any cookies updated by the response (for
+snapshot-backed sessions; Ardia keeps rotations browser-side). On failure it
+still prints status JSON with a warning and writes the detailed HTTP
+diagnostics to stderr. For an Ardia session, the online check runs in the live
+browser and can verify even when the local snapshot has expired, with a
+warning; local status without `--online` still reports the saved snapshot.
 Cookie values are never included in command output. `logout` removes the local
-copy; it does not sign your browser out. Re-run `auth login` after refreshing
-your browser session if LinkedIn rejects the cookies.
+copy; it does not sign your browser out. For snapshot-backed sessions, re-run
+`auth login` after signing in again if LinkedIn rejects the saved cookies. For
+Ardia-backed sessions, fix the session in Ardia instead of retrying with the
+stale snapshot.
 
 ## Company people
 
@@ -164,7 +190,7 @@ go run . people mutuals urn:li:fsd_profile:ACoExample
 available location, profile/member URNs, and `sections` containing readable text
 blocks and links with a `source_url` for each section. It resolves the profile
 with one API call, then reads the profile overview and full experience document
-concurrently with `errgroup`: three GET requests, not one call per role.
+one after the other: three GET requests, not one call per role.
 The experience page retains position groups, dates, locations, descriptions,
 skills attached to positions, and linked work, with a `fetched_at` timestamp.
 When the profile exposes its exact-target deferred card request, one additional
@@ -442,7 +468,9 @@ page load is needed.
   pagination. No automatic retries on failures or rate limits.
 
 Authentication redirects, checkpoints, and rate limits stop the command; it
-does not attempt to work around them. Re-import cookies after signing in again.
+does not attempt to work around them. For Ardia-backed sessions, complete any
+sign-in or checkpoint in Ardia and retry. For snapshot-backed sessions,
+re-import cookies after signing in again.
 A later page that unexpectedly reports zero total results fails explicitly
 instead of claiming an incomplete export is complete. These limits reduce
 unnecessary traffic; unofficial API access can still trigger LinkedIn checks.

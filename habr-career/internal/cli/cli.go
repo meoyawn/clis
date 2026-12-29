@@ -38,7 +38,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		optionStart = 3
 	}
 	switch command {
-	case "auth import", "auth status", "profile get", "profile specialization get", "profile specialization update", "profile specialization verify", "resume get", "resume view", "resume experiences", "resume experience", "resume update", "resume verify", "resume about", "resume verify-about", "vacancy get", "vacancy response-options", "company vacancies", "applications list", "application get", "application letter", "application prepare", "application submit", "application verify", "application update", "application delete", "har inspect":
+	case "auth import", "auth status", "profile get", "profile specialization get", "profile specialization update", "profile specialization verify", "resume get", "resume view", "resume experiences", "resume experience", "resume update", "resume verify", "resume about", "resume verify-about", "resume courses", "resume delete-course", "vacancy get", "vacancy response-options", "company vacancies", "applications list", "application get", "application letter", "application prepare", "application submit", "application verify", "application update", "application delete", "har inspect":
 	default:
 		return fmt.Errorf("unknown command %q; run --help", command)
 	}
@@ -47,7 +47,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	sessionFile := fs.String("session-file", "", "saved cookie jar")
 	output := fs.String("output", "", "private JSON output")
 	timeout := fs.Duration("timeout", 90*time.Second, "whole-command deadline")
-	var profile, cookies, resume, textFile, draftFile, approved, experience, descriptionFile, position, backupDir, patchFile string
+	var profile, cookies, resume, textFile, draftFile, approved, experience, course, descriptionFile, position, backupDir, patchFile string
 	var send, apply bool
 	var classification service.ExperienceClassification
 	if command == "auth import" {
@@ -64,8 +64,11 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		fs.StringVar(&experience, "experience", "", "explicit native numeric experience ID")
 	}
 	if command == "resume update" {
-		fs.IntVar(&classification.SpecializationID, "specialization-id", 0, "native specialization for an unclassified job")
-		fs.IntVar(&classification.QualificationID, "qualification-id", 0, "native qualification for an unclassified job")
+		fs.IntVar(&classification.SpecializationID, "specialization-id", 0, "native specialization ID to select")
+		fs.IntVar(&classification.QualificationID, "qualification-id", 0, "native qualification ID to select")
+	}
+	if command == "resume delete-course" {
+		fs.StringVar(&course, "course", "", "explicit native numeric course ID")
 	}
 	editsExperience := command == "resume update" || command == "resume verify"
 	if editsExperience {
@@ -75,7 +78,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if needsDescription {
 		fs.StringVar(&descriptionFile, "description-file", "", "exact native HTML description")
 	}
-	if command == "resume update" || command == "resume about" || command == "application update" || command == "application delete" || command == "profile specialization update" {
+	if command == "resume update" || command == "resume about" || command == "resume delete-course" || command == "application update" || command == "application delete" || command == "profile specialization update" {
 		fs.BoolVar(&apply, "apply", false, "apply an authorized update to an existing record")
 		fs.StringVar(&backupDir, "backup-dir", "", "private before-state backup directory")
 	}
@@ -112,6 +115,7 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	var vacancyID domain.VacancyID
 	var resumeID domain.ResumeID
 	var experienceID domain.ExperienceID
+	var courseID domain.CourseID
 	var companyID domain.CompanyID
 	var err error
 	if args[0] == "company" {
@@ -161,7 +165,13 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			return err
 		}
 	}
-	if editsExperience && descriptionFile == "" && position == "" {
+	if command == "resume delete-course" {
+		courseID, err = domain.NewCourseIDFromValue(course)
+		if err != nil {
+			return err
+		}
+	}
+	if editsExperience && descriptionFile == "" && position == "" && classification == (service.ExperienceClassification{}) {
 		return fmt.Errorf("%s requires --description-file FILE or --position TEXT", command)
 	}
 	// A position-only experience edit keeps the saved description.
@@ -271,6 +281,10 @@ func Run(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		result, err = client.UpdateExperience(ctx, resumeID, experienceID, description, position, classification, apply, backupDir)
 	case "resume verify":
 		result, err = client.VerifyExperience(ctx, resumeID, experienceID, description, position)
+	case "resume courses":
+		result, err = client.Courses(ctx, resumeID)
+	case "resume delete-course":
+		result, err = client.DeleteCourse(ctx, resumeID, courseID, apply, backupDir)
 	case "resume about":
 		result, err = client.UpdateAbout(ctx, resumeID, description, apply, backupDir)
 	case "resume verify-about":

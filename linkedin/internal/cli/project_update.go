@@ -16,11 +16,12 @@ import (
 
 const projectEditScreen = "com.linkedin.sdui.flagshipnav.profile.ProfileProjectDetailsEditForm"
 const projectUpdateHelp = `Usage:
-  linkedin profile project-update <profile> --project-id ID --name NAME --description-file FILE [--url URL --card-title TITLE] [--apply]
+  linkedin profile project-update <profile> --project-id ID --name NAME --description-file FILE [--url URL --card-title TITLE] [--apply] [--save-response NEW_FILE]
 
 Edit the description of an existing project and optionally add one native link card.
 The exact project name guards the edit. Preserve existing media, dates, skills and
 associations. Verify the saved project form and its rendered link before returning.
+--save-response keeps the native link preview in a new private file.
 `
 
 func projectEditFields(form postEditPlan, action map[string]any, owner profileResult, id string) (map[string]any, string, error) {
@@ -141,6 +142,7 @@ func runProjectUpdate(ctx context.Context, args []string, store authStore, out, 
 	link := fs.String("url", "", "external link card")
 	title := fs.String("card-title", "", "card caption")
 	apply := fs.Bool("apply", false, "save the requested project")
+	capture := fs.String("save-response", "", "new private preview capture")
 	args, err := parseFlags(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, projectUpdateHelp)
@@ -250,6 +252,9 @@ func runProjectUpdate(ctx context.Context, args []string, store authStore, out, 
 	if add {
 		r, err := c.experienceLinkPreview(ctx, form, *link)
 		if err != nil {
+			return err
+		}
+		if err := saveLinkPreview(*capture, r); err != nil {
 			return err
 		}
 		if _, err := prepareExperienceLink(form, action, r, existingIDs, *title); err != nil {

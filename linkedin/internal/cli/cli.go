@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,13 +107,22 @@ func newLinkedinClient(store authStore) (linkedinClient, error) {
 	if err != nil {
 		return linkedinClient{}, err
 	}
-	return linkedinClient{
-		http: &http.Client{
-			Timeout:       30 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		session: session,
-	}, nil
+	externalClient, err := newLinkedinHTTPClient()
+	if err != nil {
+		return linkedinClient{}, err
+	}
+	client := linkedinClient{
+		external: externalClient,
+		session:  session,
+		save:     store.save,
+	}
+	if session.usesArdiaBrowser() {
+		client.http = newArdiaHTTPClient()
+		client.browserBacked = true
+	} else {
+		client.http = externalClient
+	}
+	return client, nil
 }
 
 func runPeople(ctx context.Context, args []string, store authStore, stdout, stderr io.Writer) error {
@@ -257,17 +265,56 @@ func runAuth(ctx context.Context, args []string, store authStore, stdout, stderr
 		}
 		return writeJSON(stdout, session.status())
 	case "status":
-		if len(args) != 1 {
-			return fmt.Errorf("auth status takes no arguments")
-		}
-		session, err := store.read()
-		if errors.Is(err, os.ErrNotExist) {
-			return writeJSON(stdout, authStatus{Reason: "no saved cookies; run linkedin auth login"})
+		fs := flag.NewFlagSet("auth status", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		fs.Usage = func() { _ = writeHelp(stderr, []string{"auth", "status"}) }
+		online := fs.Bool("online", false, "verify the session with one read-only LinkedIn request")
+		positionals, err := parseFlags(fs, args[1:])
+		if errors.Is(err, flag.ErrHelp) {
+			return writeHelp(stdout, []string{"auth", "status"})
 		}
 		if err != nil {
 			return err
 		}
-		return writeJSON(stdout, session.status())
+		if len(positionals) != 0 {
+			return fmt.Errorf("auth status takes no arguments")
+		}
+		session, err := store.read()
+		if errors.Is(err, os.ErrNotExist) {
+			status := authStatus{Reason: "no saved cookies; run linkedin auth login"}
+			if *online {
+				now := time.Now().UTC()
+				verified := false
+				status.Verified = &verified
+				status.CheckedAt = &now
+			}
+			return writeJSON(stdout, status)
+		}
+		if err != nil {
+			return err
+		}
+		if !*online {
+			return writeJSON(stdout, session.status())
+		}
+		if err := session.validate(); err != nil {
+			if !session.usesArdiaBrowser() || session.validateCookieState() != nil {
+				status := session.status()
+				now := time.Now().UTC()
+				verified := false
+				status.Verified = &verified
+				status.CheckedAt = &now
+				return writeJSON(stdout, status)
+			}
+		}
+		client, err := newLinkedinClient(store)
+		if err != nil {
+			return err
+		}
+		status, checkErr := client.verifyOnline(ctx)
+		if err := writeJSON(stdout, status); err != nil {
+			return err
+		}
+		return checkErr
 	case "logout":
 		if len(args) != 1 {
 			return fmt.Errorf("auth logout takes no arguments")

@@ -18,14 +18,14 @@ import (
 type profileProjectDraft struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	Start       string `json:"start"`
+	Start       string `json:"start,omitempty"`
 	End         string `json:"end,omitempty"`
 }
 
 func runProfileProject(ctx context.Context, args []string, store authStore, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("profile project", flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	file := fs.String("file", "", "JSON with name, description, start and optional end (YYYY-MM)")
+	file := fs.String("file", "", "JSON with name, description and optional start and end (YYYY-MM)")
 	apply := fs.Bool("apply", false, "add the requested project")
 	args, err := parseFlags(fs, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -73,6 +73,12 @@ func (d profileProjectDraft) fields() (map[string]any, error) {
 	}
 	if err := validateProfileText("project description", d.Description, 2000); err != nil {
 		return nil, err
+	}
+	if d.Start == "" {
+		if d.End != "" {
+			return nil, fmt.Errorf("project end %q needs a start", d.End)
+		}
+		return map[string]any{"name": d.Name, "description": d.Description, "currentlyWorking": "Unchecked", "associateId": ""}, nil
 	}
 	start, err := time.Parse("2006-01", d.Start)
 	if err != nil {
@@ -249,13 +255,13 @@ func (c *linkedinClient) addProfileProject(ctx context.Context, ref profileRef, 
 	return result, nil
 }
 
-const profileProjectHelp = `Add a dated project to your own profile.
+const profileProjectHelp = `Add a project to your own profile.
 
 Usage:
   linkedin profile project <person> --file FILE [--apply]
 
-JSON: name, description, start (YYYY-MM), optional end (YYYY-MM).
-Omit end for an ongoing project. No contributors or employment association are
+JSON: name, description, optional start (YYYY-MM), optional end (YYYY-MM).
+Omit both for a project without dates, or end for an ongoing project. No contributors or employment association are
 added. A duplicate name is rejected. Preview is read-only; --apply requires the
 user's instruction. Preserve existing projects and verify the newly assigned
 project through its native edit form. Keep a private backup and receipts.

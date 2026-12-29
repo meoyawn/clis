@@ -28,8 +28,16 @@ func (c *linkedinClient) resolvePost(ctx context.Context, value string) (domain.
 		return domain.NewPostRef(value)
 	}
 	// Resolve only LinkedIn's own short links, without sending account cookies or
-	// following the destination. The authenticated client never visits lnkd.in.
-	reader := *c.http
+	// following the destination. Use the external TLS client so an Ardia-backed
+	// authenticated client never routes lnkd.in through the LinkedIn origin.
+	base := c.external
+	if base == nil {
+		base = c.http
+	}
+	if base == nil {
+		return domain.PostRef{}, fmt.Errorf("resolve LinkedIn short link: HTTP client is unavailable")
+	}
+	reader := *base
 	reader.Jar = nil
 	reader.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, value, nil)

@@ -93,6 +93,7 @@ type VacancySearchItem struct {
 	Published    string         `json:"published,omitempty"`
 	WorkFormats  []string       `json:"work_formats,omitempty"`
 	KeySkills    []string       `json:"key_skills,omitempty"`
+	IsAd         bool           `json:"is_ad,omitempty"`
 }
 
 type SearchEntity struct {

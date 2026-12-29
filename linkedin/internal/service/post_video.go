@@ -47,6 +47,34 @@ func LoadPostVideo(path string) (*PostVideo, error) {
 	return &PostVideo{Path: path, MIME: "video/mp4", Size: len(data), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), data: data}, nil
 }
 
+// VerifyFile confirms the browser-uploaded file still matches the frozen
+// bytes approved in the preview before any upload metadata is reserved.
+func (v *PostVideo) VerifyFile() error {
+	if v == nil {
+		return fmt.Errorf("video upload requires a video")
+	}
+	f, err := os.Open(v.Path)
+	if err != nil {
+		return fmt.Errorf("re-open video %q: %w", v.Path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat video %q: %w", v.Path, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(v.Size) {
+		return fmt.Errorf("video file %q changed since it was loaded; preview and approve again", v.Path)
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return fmt.Errorf("verify video %q: %w", v.Path, err)
+	}
+	if fmt.Sprintf("%x", hash.Sum(nil)) != v.SHA256 {
+		return fmt.Errorf("video file %q changed since it was loaded; preview and approve again", v.Path)
+	}
+	return nil
+}
+
 func (v *PostVideo) Reader(first, last int) (io.Reader, error) {
 	if first < 0 || last < first || last >= len(v.data) {
 		return nil, fmt.Errorf("video byte range %d–%d exceeds %d frozen bytes", first, last, len(v.data))

@@ -31,7 +31,11 @@ func diagnosticSecretKey(key string) bool {
 }
 
 func (c *linkedinClient) redactDiagnostic(text string) string {
-	for _, secret := range []string{c.session.LIAT, c.session.JSessionID} {
+	secrets := []string{c.session.LIAT, c.session.JSessionID}
+	for _, cookie := range c.session.cookieList() {
+		secrets = append(secrets, cookie.Value, strings.Trim(cookie.Value, `"`))
+	}
+	for _, secret := range secrets {
 		if secret == "" {
 			continue
 		}
@@ -130,6 +134,13 @@ func (c *linkedinClient) requestFailure(req *http.Request, resp *http.Response, 
 			}
 		}
 		detail["response_headers"] = headers
+		var names []string
+		for _, cookie := range resp.Cookies() {
+			names = append(names, cookie.Name)
+		}
+		if len(names) > 0 {
+			detail["response_cookie_names"] = names
+		}
 		detail["response_body"] = c.diagnosticBody(resp.Body, false)
 	}
 	encoded, _ := json.MarshalIndent(detail, "", "  ")

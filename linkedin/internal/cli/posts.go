@@ -422,6 +422,11 @@ func (c *linkedinClient) imageAction(ctx context.Context, action domain.ImageAct
 }
 
 func (c *linkedinClient) uploadPostImage(ctx context.Context, image *service.PostImage, recordPath string) (string, error) {
+	if c.browserBacked {
+		if err := image.VerifyFile(); err != nil {
+			return "", err
+		}
+	}
 	plan, err := service.NewImageUpload(image)
 	if err != nil {
 		return "", err
@@ -438,8 +443,17 @@ func (c *linkedinClient) uploadPostImage(ctx context.Context, image *service.Pos
 	if err != nil {
 		return "", err
 	}
+	if c.browserBacked {
+		if err := image.VerifyFile(); err != nil {
+			return "", err
+		}
+	}
 	instruction.Headers.Set("Content-Type", image.MIME)
-	resp, err := c.request(ctx, http.MethodPut, instruction.Path, image.Reader(), instruction.Headers)
+	uploadBody := image.Reader()
+	if c.browserBacked {
+		uploadBody = &requestFileBody{reader: image.Reader(), path: image.Path, first: 0, last: int64(image.Size) - 1}
+	}
+	resp, err := c.request(ctx, http.MethodPut, instruction.Path, uploadBody, instruction.Headers)
 	if err != nil {
 		return "", err
 	}

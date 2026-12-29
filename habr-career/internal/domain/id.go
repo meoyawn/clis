@@ -11,6 +11,7 @@ type VacancyID struct{ value string }
 type ResumeID struct{ value string }
 type ExperienceID struct{ value string }
 type CompanyID struct{ value string }
+type CourseID struct{ value string }
 
 var vacancyPattern = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 var aliasPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$`)
@@ -59,6 +60,15 @@ func NewExperienceIDFromValue(value string) (ExperienceID, error) {
 }
 
 func (id ExperienceID) String() string { return id.value }
+
+func NewCourseIDFromValue(value string) (CourseID, error) {
+	if !vacancyPattern.MatchString(value) {
+		return CourseID{}, fmt.Errorf("invalid course ID %q; use the native numeric row ID from resume courses", value)
+	}
+	return CourseID{value: value}, nil
+}
+
+func (id CourseID) String() string { return id.value }
 
 func NewCompanyIDFromValue(value string) (CompanyID, error) {
 	id, err := target(value, "/companies/")

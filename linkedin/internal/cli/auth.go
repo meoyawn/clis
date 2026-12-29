@@ -17,12 +17,13 @@ import (
 )
 
 type session struct {
-	LIAT       string     `json:"li_at"`
-	JSessionID string     `json:"jsessionid"`
-	Source     string     `json:"source"`
-	Profile    string     `json:"profile,omitempty"`
-	ImportedAt time.Time  `json:"imported_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	LIAT       string        `json:"li_at"`
+	JSessionID string        `json:"jsessionid"`
+	Source     string        `json:"source"`
+	Profile    string        `json:"profile,omitempty"`
+	ImportedAt time.Time     `json:"imported_at"`
+	ExpiresAt  *time.Time    `json:"expires_at,omitempty"`
+	Cookies    []savedCookie `json:"cookies,omitempty"`
 }
 
 type authStatus struct {
@@ -32,13 +33,50 @@ type authStatus struct {
 	ImportedAt    *time.Time `json:"imported_at,omitempty"`
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	Reason        string     `json:"reason,omitempty"`
+	Verified      *bool      `json:"verified,omitempty"`
+	CheckedAt     *time.Time `json:"checked_at,omitempty"`
+	HTTPRequests  int        `json:"http_requests,omitempty"`
+	CookieUpdates []string   `json:"cookie_updates,omitempty"`
+	Warnings      []string   `json:"warnings,omitempty"`
 }
 
-func (s session) validate() error {
+func (s session) usesArdiaBrowser() bool { return s.Source == string(ardia.Browser) }
+
+func (s session) validateCookieState() error {
 	for _, c := range []*http.Cookie{{Name: "li_at", Value: s.LIAT}, {Name: "JSESSIONID", Value: s.JSessionID}} {
 		if c.Value == "" || c.Valid() != nil {
 			return fmt.Errorf("missing or invalid %s cookie; run linkedin auth login", c.Name)
 		}
+	}
+	if len(s.Cookies) > 0 {
+		haveLiat, haveJS := false, false
+		for _, c := range s.Cookies {
+			if !c.valid() {
+				return fmt.Errorf("saved cookies contain an invalid cookie; run linkedin auth login")
+			}
+			switch c.Name {
+			case "li_at":
+				if c.Value != s.LIAT {
+					return fmt.Errorf("saved li_at cookie does not match the session; run linkedin auth login")
+				}
+				haveLiat = true
+			case "JSESSIONID":
+				if strings.Trim(c.Value, `"`) != s.JSessionID {
+					return fmt.Errorf("saved JSESSIONID cookie does not match the session; run linkedin auth login")
+				}
+				haveJS = true
+			}
+		}
+		if !haveLiat || !haveJS {
+			return fmt.Errorf("saved cookies are missing li_at or JSESSIONID; run linkedin auth login")
+		}
+	}
+	return nil
+}
+
+func (s session) validate() error {
+	if err := s.validateCookieState(); err != nil {
+		return err
 	}
 	if s.ExpiresAt != nil && !s.ExpiresAt.After(time.Now()) {
 		return fmt.Errorf("saved cookies expired at %s; run linkedin auth login", s.ExpiresAt.Format(time.RFC3339))
@@ -54,6 +92,39 @@ func (s session) status() authStatus {
 		status.Authenticated = true
 	}
 	return status
+}
+
+// verifyOnline checks the session with one read-only LinkedIn API GET. For
+// saved-snapshot sessions, cookie names updated by the response are reported;
+// Ardia-backed sessions use the live browser jar, so values are never copied.
+func (c *linkedinClient) verifyOnline(ctx context.Context) (authStatus, error) {
+	now := time.Now().UTC()
+	var payload json.RawMessage
+	err := c.getJSON(ctx, "/voyager/api/me", &payload)
+	latest := c.session.status()
+	latest.CheckedAt = &now
+	latest.HTTPRequests = c.requests
+	if len(c.lastCookieUpdates) > 0 {
+		latest.CookieUpdates = append([]string(nil), c.lastCookieUpdates...)
+	}
+	if err != nil {
+		verified := false
+		latest.Verified = &verified
+		latest.Warnings = append(latest.Warnings, "Online LinkedIn check failed; see stderr")
+		return latest, err
+	}
+	verified := true
+	latest.Verified = &verified
+	if c.browserBacked {
+		if !latest.Authenticated {
+			latest.Warnings = append(latest.Warnings, "saved local cookie snapshot expired; verified with the live Ardia browser session")
+		}
+		latest.Authenticated = true
+		latest.Reason = ""
+	} else if !latest.Authenticated {
+		return latest, fmt.Errorf("saved cookies are no longer valid after the online check; run linkedin auth login")
+	}
+	return latest, nil
 }
 
 type authStore struct{ dir string }
@@ -82,7 +153,9 @@ func (s authStore) load() (session, error) {
 		return session{}, fmt.Errorf("load saved cookies: %w", err)
 	}
 	if err := result.validate(); err != nil {
-		return session{}, err
+		if !result.usesArdiaBrowser() || result.validateCookieState() != nil {
+			return session{}, err
+		}
 	}
 	return result, nil
 }
@@ -125,8 +198,8 @@ func importSession(ctx context.Context, browsers []sweetcookie.Browser, profile,
 			return session{}, warnings, err
 		}
 		result, err := ardia.Get(ctx, sweetcookie.Options{
-			URL:   "https://www.linkedin.com/voyager/api/graphql",
-			Names: []string{"li_at", "JSESSIONID"}, Browsers: []sweetcookie.Browser{browser},
+			URL:      "https://www.linkedin.com/voyager/api/graphql",
+			Browsers: []sweetcookie.Browser{browser},
 			Profiles: map[sweetcookie.Browser]string{browser: profile},
 			Inline:   sweetcookie.InlineCookies{File: file}, Mode: sweetcookie.ModeMerge,
 			Timeout: 5 * time.Second,
@@ -148,27 +221,28 @@ func importSession(ctx context.Context, browsers []sweetcookie.Browser, profile,
 		}
 		groups := make(map[sourceKey]*session)
 		var order []sourceKey
+		now := time.Now()
 		for _, cookie := range result.Cookies {
 			key := sourceKey{source: cookie.Source, container: cookie.Container.ID}
 			s := groups[key]
 			if s == nil {
 				// The requested browser, not cookie.Source.Browser: Ardia is read as Chromium.
-				s = &session{Source: string(browser), Profile: cookie.Source.Profile, ImportedAt: time.Now().UTC()}
+				s = &session{Source: string(browser), Profile: cookie.Source.Profile, ImportedAt: now.UTC()}
 				groups[key] = s
 				order = append(order, key)
 			}
-			switch cookie.Name {
-			case "li_at":
-				s.LIAT = cookie.Value
-			case "JSESSIONID":
-				s.JSessionID = strings.Trim(cookie.Value, `"`)
+			if cookie.Expires != nil && !cookie.Expires.After(now) {
+				continue
 			}
-			if cookie.Expires != nil && (s.ExpiresAt == nil || cookie.Expires.Before(*s.ExpiresAt)) {
-				s.ExpiresAt = cookie.Expires
-			}
+			s.addImportedCookie(savedCookie{
+				Name: cookie.Name, Value: cookie.Value, Domain: cookie.Domain, Path: cookie.Path,
+				Secure: cookie.Secure, HTTPOnly: cookie.HTTPOnly, SameSite: string(cookie.SameSite), Expires: cookie.Expires,
+			})
 		}
 		for _, key := range order {
-			if s := groups[key]; s.validate() == nil {
+			s := groups[key]
+			s.recomputeExpiry()
+			if s.validate() == nil {
 				return *s, warnings, nil
 			}
 		}

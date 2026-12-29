@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"testing/synctest"
 )
 
 // Synthetic values follow the native Add a link and uploadPositionMedia
@@ -81,6 +82,62 @@ func TestExperienceLinkSerializesOneReplacementAndPreservesPositionFields(t *tes
 			if calls != 1 {
 				t.Fatalf("expected one native request, got %d", calls)
 			}
+		})
+	}
+}
+
+// LinkedIn repeats the preview request with other browser-side failure handling.
+// Only its arguments are sent, so only different arguments make it ambiguous. It
+// answers with its empty link form until it has fetched a page it has not seen.
+func TestLinkPreviewWaitsForLinkedInToFetchThePage(t *testing.T) {
+	const link = "https://product.example/"
+	const ready = `0:{"$type":"proto.sdui.actions.core.AddToStringList"}`
+	for _, tc := range []struct {
+		name, secondForm string
+		emptyForms, sent int
+		data             string
+	}{
+		{"known-page", "project", 0, 1, ready},
+		{"new-page", "project", 2, 3, ready},
+		{"refused-page", "project", linkPreviewAttempts, linkPreviewAttempts, "empty form"},
+		{"different-arguments", "position", 0, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				request := func(formID, failure string) string {
+					return `{"$type":"proto.sdui.actions.core.AsyncComponentRequest","newComponentId":"` + positionLinkPreview + `","onClientRequestFailureAction":{"actions":[` + failure + `]},"requestedArguments":{"requestedStateKeys":[{"key":{"value":{"id":"url"}}}],"payload":{"componentData":{"formId":"` + formID + `","inputUrl":{"value":{"key":"url"}}}}}}`
+				}
+				linkForm := `0:{"modelStates":[{"key":{"key":{"value":{"id":"url"}}},"value":{"$case":"stringValue","stringValue":""}}],"requests":[` + request("project", "") + "," + request(tc.secondForm, `{"replace":"error"}`) + "]}\n"
+				sent := 0
+				client := linkedinClient{http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Query().Get("sduiid") == positionLinkScreen {
+						return jsonResponse([]byte(linkForm)), nil
+					}
+					var body struct {
+						ClientArguments struct {
+							States []struct {
+								Value string `json:"value"`
+							} `json:"states"`
+						} `json:"clientArguments"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						return nil, err
+					}
+					if states := body.ClientArguments.States; len(states) != 1 || states[0].Value != link {
+						t.Errorf("preview request does not carry the link: %v", states)
+					}
+					sent++
+					if sent <= tc.emptyForms {
+						return jsonResponse([]byte("empty form")), nil
+					}
+					return jsonResponse([]byte(ready)), nil
+				})}}
+				form := postEditPlan{data: documentData{"0": map[string]any{"screenId": positionLinkScreen, "requestedArguments": map[string]any{}}}}
+				data, err := client.experienceLinkPreview(t.Context(), form, link)
+				if string(data) != tc.data || sent != tc.sent || (err != nil) != (tc.data == "") {
+					t.Fatalf("got %q after %d requests, want %q after %d: %v", data, sent, tc.data, tc.sent, err)
+				}
+			})
 		})
 	}
 }

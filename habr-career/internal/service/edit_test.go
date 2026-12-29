@@ -18,7 +18,7 @@ import (
 )
 
 func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
-	for _, scenario := range []string{"preview", "apply", "unclassified-job", "fill-classification", "unknown-classification", "wrong-owner", "unknown-field", "wrong-form", "missing-date-state", "missing-skills-state", "metadata-drift", "other-job-drift", "missing-print", "rate-limit", "position-preview", "position", "position-drift"} {
+	for _, scenario := range []string{"preview", "apply", "unclassified-job", "fill-classification", "unknown-classification", "change-specialization", "wrong-owner", "unknown-field", "wrong-form", "missing-date-state", "missing-skills-state", "metadata-drift", "other-job-drift", "missing-print", "rate-limit", "position-preview", "position", "position-drift"} {
 		t.Run(scenario, func(t *testing.T) {
 			const alias = "synthetic-user"
 			const newDescription = "<p>Built end-to-end tests.</p><p>Implemented system-wide observability.</p>\n"
@@ -46,6 +46,11 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 					classification.QualificationID = 77
 				}
 			}
+			// A classified job keeps its grade when only the specialization is requested.
+			changingSpecialization := scenario == "change-specialization"
+			if changingSpecialization {
+				classification = service.ExperienceClassification{SpecializationID: 5}
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/frontend_v1/users/me":
@@ -65,7 +70,7 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 					}
 					if originalMetadata.Get("experience[specialization_id]") == "" {
 						state["selectedCategories"] = []any{nil}
-					} else if classifying {
+					} else if originalMetadata.Get("experience[specialization_id]") == "5" {
 						state["selectedCategories"] = []any{5}
 					}
 					state["groups"] = []any{service.Object{"children": []any{service.Object{"id": 5, "hidden": false}}}}
@@ -107,7 +112,7 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 						t.Error(err)
 					}
 					wantDescription := newDescription
-					if changingPosition {
+					if changingPosition || changingSpecialization {
 						wantDescription = description
 					}
 					if r.PostForm.Get("experience[description]") != wantDescription {
@@ -126,6 +131,13 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 						}
 						originalMetadata["experience[specialization_id]"] = []string{"5", "5"}
 						originalMetadata.Set("experience[qualification_id]", "4")
+						r.PostForm["experience[specialization_id]"] = []string{"5", "5"}
+					}
+					if changingSpecialization {
+						if !reflect.DeepEqual(r.PostForm["experience[specialization_id]"], []string{"4", "5"}) {
+							t.Fatalf("changed specialization was not posted after the saved one: %v", r.PostForm)
+						}
+						originalMetadata["experience[specialization_id]"] = []string{"5", "5"}
 						r.PostForm["experience[specialization_id]"] = []string{"5", "5"}
 					}
 					if !reflect.DeepEqual(r.PostForm, originalMetadata) {
@@ -173,6 +185,9 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 			if changingPosition {
 				requestedDescription, requestedPosition = "", newPosition
 			}
+			if changingSpecialization {
+				requestedDescription = ""
+			}
 			result, err := client.UpdateExperience(t.Context(), resume, experience, requestedDescription, requestedPosition, classification, scenario != "preview" && scenario != "position-preview", dir)
 			if scenario == "preview" {
 				if err != nil || posts != 0 || result["after"] != newDescription || result["applied"] != false {
@@ -186,7 +201,7 @@ func TestExperienceDescriptionNativeFormPreservationAndReadback(t *testing.T) {
 				}
 				return
 			}
-			if scenario == "apply" || scenario == "unclassified-job" || scenario == "fill-classification" || scenario == "position" {
+			if scenario == "apply" || scenario == "unclassified-job" || scenario == "fill-classification" || changingSpecialization || scenario == "position" {
 				if err != nil || posts != 1 || result["verified"] != true || result["applied"] != true {
 					t.Fatalf("profile update not verified: %v %v posts=%d", result, err, posts)
 				}

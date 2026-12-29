@@ -37,6 +37,7 @@ func TestCLIHelpAndInvalidArguments(t *testing.T) {
 		{[]string{"image", "https://example.com/products/123.jpg"}, `unknown command "image"`},
 		{[]string{"details", "123", "--timeout", "0s"}, "timeout 0s"},
 		{[]string{"auth", "import", "--browser", "unknown"}, "invalid browser"},
+		{[]string{"auth", "status"}, "no usable saved DDoS-Guard cookies"},
 		{[]string{"search", "--", "--help"}, "no usable saved"},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -64,7 +65,8 @@ func TestDDoSGuardURLHandoff(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"blocked search", fmt.Errorf("catalog: %w", &megastroy.DDoSGuardError{URL: target}), target + "\n"},
+		{"blocked search", fmt.Errorf("catalog: %w", &megastroy.DDoSGuardError{URL: target, Browser: "firefox"}), "megastroy: catalog: DDoS-Guard rejected the anonymous session at " + target + "; run megastroy auth import --browser firefox, then retry the command\n"},
+		{"blocked fallback", &megastroy.DDoSGuardError{URL: target}, "megastroy: DDoS-Guard rejected the anonymous session at " + target + "; run megastroy auth import --browser <browser>, then retry the command\n"},
 		{"ordinary failure", ordinary, "megastroy: " + ordinary.Error() + "\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

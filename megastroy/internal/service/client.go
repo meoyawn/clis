@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -20,21 +22,40 @@ import (
 
 const DefaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
 const maxPageBytes = 16 << 20
+const requestBudget = 2
 
-// DDoSGuardError identifies a blocked catalog request that needs human clearance.
+// DDoSGuardError identifies a blocked catalog request and names the saved
+// browser used to import the anonymous cookies, so recovery is actionable.
 type DDoSGuardError struct {
-	URL string
+	URL     string
+	Browser string
+	Cause   error
 }
 
 func (e *DDoSGuardError) Error() string {
-	return fmt.Sprintf("DDoS-Guard rejected the anonymous session at %s; no request was retried", e.URL)
+	message := fmt.Sprintf("DDoS-Guard rejected the anonymous session at %s; run megastroy auth import --browser %s, then retry the command", e.URL, BrowserGuidance(e.Browser))
+	if e.Cause != nil {
+		return message + "; " + e.Cause.Error()
+	}
+	return message
 }
 
+func (e *DDoSGuardError) Unwrap() error { return e.Cause }
+
 type Client struct {
-	http     *http.Client
-	base     *url.URL
-	session  Session
-	requests int
+	http            *http.Client
+	base            *url.URL
+	session         Session
+	requests        int
+	renewProtection func(context.Context) ([]*http.Cookie, error)
+	renewMu         sync.Mutex
+	renewed         bool
+}
+
+// SetRenewProtection installs the slow-path renewal invoked at most once when
+// DDoS-Guard rejects the saved anonymous cookies.
+func (c *Client) SetRenewProtection(fn func(context.Context) ([]*http.Cookie, error)) {
+	c.renewProtection = fn
 }
 
 func NewClient(session Session) (*Client, error) {
@@ -69,67 +90,135 @@ func NewClient(session Session) (*Client, error) {
 
 func (c *Client) Session() Session { return c.session }
 
-func (c *Client) do(req *http.Request) (*http.Response, error) {
-	if err := req.Context().Err(); err != nil {
-		return nil, err
-	}
-	if c.requests >= 1 {
-		return nil, fmt.Errorf("one-request budget exhausted")
-	}
-	req.Header.Set("User-Agent", c.session.UserAgent)
-	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9")
-	c.requests++
-	response, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", req.URL.Path, err)
-	}
-	return response, nil
-}
-
 func (c *Client) get(ctx context.Context, u *url.URL) (*goquery.Document, int, error) {
 	if u.Scheme != c.base.Scheme || u.Host != c.base.Host || u.User != nil {
 		return nil, 0, fmt.Errorf("refusing a request outside %s", Origin)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Accept", "text/html,application/xhtml+xml")
-	response, err := c.do(req)
+	body, status, err := c.fetch(ctx, u)
 	if err != nil {
 		return nil, 0, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusForbidden {
-		return nil, 0, &DDoSGuardError{URL: u.String()}
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxPageBytes+1))
-	if err != nil {
-		return nil, 0, fmt.Errorf("read %s: %w", u.Path, err)
-	}
-	if len(body) > maxPageBytes {
-		return nil, 0, fmt.Errorf("page exceeds %d bytes", maxPageBytes)
-	}
-	lower := bytes.ToLower(body)
-	if bytes.Contains(lower, []byte("<title>ddos-guard")) || bytes.Contains(lower, []byte("data-ddg-origin=")) {
-		return nil, 0, &DDoSGuardError{URL: u.String()}
-	}
-	if response.StatusCode >= 300 && response.StatusCode < 400 {
-		return nil, 0, fmt.Errorf("HTTP %d redirect from %s; redirect not followed", response.StatusCode, u.Path)
-	}
-	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNotFound {
-		return nil, 0, fmt.Errorf("HTTP %d from %s", response.StatusCode, u.Path)
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, fmt.Errorf("parse HTML: %w", err)
 	}
+	return doc, status, nil
+}
+
+// fetch makes the single normal request, renews clearance once through the
+// web view on a challenge, and retries the rejected request once.
+func (c *Client) fetch(ctx context.Context, u *url.URL) ([]byte, int, error) {
+	body, cookies, status, challenge, err := c.send(ctx, u)
+	if challenge {
+		if c.renewProtection == nil {
+			return nil, 0, &DDoSGuardError{URL: u.String(), Browser: c.session.Browser}
+		}
+		if err := c.renew(ctx); err != nil {
+			return nil, 0, &DDoSGuardError{URL: u.String(), Browser: c.session.Browser, Cause: err}
+		}
+		body, cookies, status, challenge, err = c.send(ctx, u)
+		if challenge {
+			return nil, 0, &DDoSGuardError{URL: u.String(), Browser: c.session.Browser, Cause: errors.New("the renewed DDoS-Guard cookies were rejected too")}
+		}
+	}
+	if err != nil {
+		return nil, 0, err
+	}
 	// Only anonymous anti-bot cookies are retained. Account/session cookies from
 	// the public site never become part of the CLI's saved state.
-	if response.StatusCode == http.StatusOK {
-		c.session.Merge(response.Cookies(), time.Now())
+	if status == http.StatusOK {
+		c.session.Merge(cookies, time.Now())
 	}
-	return doc, response.StatusCode, nil
+	return body, status, nil
+}
+
+// send makes exactly one HTTP request without retrying.
+func (c *Client) send(ctx context.Context, u *url.URL) (body []byte, cookies []*http.Cookie, status int, challenge bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, 0, false, err
+	}
+	if c.requests >= requestBudget {
+		return nil, nil, 0, false, fmt.Errorf("HTTP request budget of %d exhausted", requestBudget)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, nil, 0, false, fmt.Errorf("create request: %w", err)
+	}
+	req.Header.Set("User-Agent", c.session.UserAgent)
+	req.Header.Set("Accept-Language", "ru-RU,ru;q=0.9")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	c.requests++
+	response, err := c.http.Do(req)
+	if err != nil {
+		return nil, nil, 0, false, fmt.Errorf("fetch %s: %w", u.Path, err)
+	}
+	defer response.Body.Close()
+	cookies = response.Cookies()
+	status = response.StatusCode
+	if status == http.StatusForbidden {
+		return nil, cookies, status, true, nil
+	}
+	body, err = io.ReadAll(io.LimitReader(response.Body, maxPageBytes+1))
+	if err != nil {
+		return nil, cookies, status, false, fmt.Errorf("read %s: %w", u.Path, err)
+	}
+	if len(body) > maxPageBytes {
+		return nil, cookies, status, false, fmt.Errorf("page exceeds %d bytes", maxPageBytes)
+	}
+	lower := bytes.ToLower(body)
+	if bytes.Contains(lower, []byte("<title>ddos-guard")) || bytes.Contains(lower, []byte("data-ddg-origin=")) {
+		return body, cookies, status, true, nil
+	}
+	if status >= 300 && status < 400 {
+		return body, cookies, status, false, fmt.Errorf("HTTP %d redirect from %s; redirect not followed", status, u.Path)
+	}
+	if status != http.StatusOK && status != http.StatusNotFound {
+		return body, cookies, status, false, fmt.Errorf("HTTP %d from %s", status, u.Path)
+	}
+	return body, cookies, status, false, nil
+}
+
+// renew replaces the anonymous cookie set once per client with the full set
+// received by the hidden system web view.
+func (c *Client) renew(ctx context.Context) error {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+	if c.renewProtection == nil {
+		return errors.New("DDoS-Guard renewal is not available")
+	}
+	if c.renewed {
+		return errors.New("the renewed DDoS-Guard cookies were rejected too")
+	}
+	c.renewed = true
+	fresh, err := c.renewProtection(ctx)
+	if err != nil {
+		return fmt.Errorf("renew DDoS-Guard clearance: %w", err)
+	}
+	stored, picked, err := freshCookieSet(fresh, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("renew DDoS-Guard clearance: %w", err)
+	}
+	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	if err != nil {
+		return fmt.Errorf("create cookie jar: %w", err)
+	}
+	jar.SetCookies(c.base, picked)
+	c.http.Jar = jar
+	c.session.Cookies = stored
+	return nil
+}
+
+// Probe verifies saved clearance with one homepage request, renewing and
+// retrying once if DDoS-Guard challenges it.
+func (c *Client) Probe(ctx context.Context) error {
+	_, status, err := c.get(ctx, c.base.ResolveReference(&url.URL{Path: "/"}))
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("homepage returned HTTP %d", status)
+	}
+	return nil
 }
 
 type SearchOptions struct {

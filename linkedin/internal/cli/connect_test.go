@@ -234,8 +234,9 @@ func connectionTestClient(t *testing.T, document func() (*http.Response, error),
 	client := &linkedinClient{session: session{LIAT: "test-token", JSessionID: "ajax:test"}}
 	client.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		defer func() { client.lastRequestAt = time.Time{} }()
-		if r.URL.Host != "www.linkedin.com" || r.Header.Get("Csrf-Token") != "ajax:test" {
-			t.Fatalf("wrong host or missing CSRF token: %s", r.URL)
+		documentRequest := r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html")
+		if r.URL.Host != "www.linkedin.com" || (!documentRequest && r.Header.Get("Csrf-Token") != "ajax:test") || (documentRequest && r.Header.Get("Csrf-Token") != "") {
+			t.Fatalf("wrong host or CSRF token shape on %s %s", r.Method, r.URL)
 		}
 		if r.Method == http.MethodPost {
 			return post(r)

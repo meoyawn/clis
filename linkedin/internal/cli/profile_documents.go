@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
-	"golang.org/x/sync/errgroup"
 )
 
 type profileLink struct {
@@ -66,21 +65,13 @@ func (c *linkedinClient) fullProfile(ctx context.Context, ref profileRef) (fullP
 	experience.Path = strings.TrimSuffix(u.Path, "/") + "/details/experience/"
 	experience.RawQuery = url.Values{"isSelfProfile": {"false"}, "vieweeProfileId": {strings.TrimPrefix(p.ProfileURN, "urn:li:fsd_profile:")}}.Encode()
 	capture := profileCapture{API: p.raw, Documents: []profileDocument{{URL: p.URL}, {URL: experience.String()}}}
-	group, readCtx := errgroup.WithContext(ctx)
-	group.SetLimit(2)
+	// Read in order: each response can rotate cookies the next request must carry.
 	for i := range capture.Documents {
-		group.Go(func() error {
-			// Only these two independent, read-only documents run concurrently.
-			// Each has its own request clock; the shared http.Client is safe for
-			// concurrent use. Other CLI commands keep their sequential pacing.
-			reader := linkedinClient{http: c.http, session: c.session}
-			body, err := reader.profileDocument(readCtx, capture.Documents[i].URL)
-			capture.Documents[i].HTML = body
-			return err
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return fullProfileResult{}, capture, err
+		body, err := c.profileDocument(ctx, capture.Documents[i].URL)
+		if err != nil {
+			return fullProfileResult{}, capture, err
+		}
+		capture.Documents[i].HTML = body
 	}
 	result := fullProfileResult{profileResult: p, FetchedAt: time.Now().UTC().Format(time.RFC3339), Sections: []profileSection{}}
 	for i, doc := range capture.Documents {
@@ -235,12 +226,22 @@ func parseProfileDocument(doc profileDocument, name string) ([]profileSection, e
 	return nonempty, nil
 }
 
+// LinkedIn labels either the card's link or its thumbnail inside the link.
 func mediaAnchorTitle(anchor *html.Node) string {
+	title := func(n *html.Node) string {
+		label, ok := strings.CutPrefix(attr(n, "aria-label"), "Thumbnail for ")
+		if !ok {
+			return ""
+		}
+		label, _, _ = strings.Cut(label, " • ")
+		return strings.TrimSpace(label)
+	}
+	if own := title(anchor); own != "" {
+		return own
+	}
 	for child := range anchor.Descendants() {
-		label, ok := strings.CutPrefix(attr(child, "aria-label"), "Thumbnail for ")
-		if ok {
-			title, _, _ := strings.Cut(label, " • ")
-			return strings.TrimSpace(title)
+		if inner := title(child); inner != "" {
+			return inner
 		}
 	}
 	return ""

@@ -34,6 +34,7 @@ func TestOfflineCommandsAndInvalidArgumentsNeedNoSession(t *testing.T) {
 		{"profile", "specialization", "update"},
 		{"resume", "update", "synthetic", "--experience", "123"},
 		{"resume", "verify", "synthetic", "--experience", "123"},
+		{"resume", "delete-course", "synthetic", "--apply"},
 	} {
 		var stdout bytes.Buffer
 		if err := cli.Run(t.Context(), args, &stdout, &bytes.Buffer{}); err == nil || stdout.Len() != 0 {

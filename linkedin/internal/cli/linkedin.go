@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -105,9 +106,21 @@ type peopleOptions struct {
 
 type linkedinClient struct {
 	http            *http.Client
+	external        *http.Client
 	session         session
+	save            func(session) error
 	lastRequestAt   time.Time
 	mutualsResponse io.Writer
+	browserBacked   bool
+	// pageInstance, applicationInstance and pageforestID mimic the browser
+	// page context observed on real LinkedIn web requests.
+	pageInstanceTrackingID string
+	pageInstance           string
+	applicationInstance    string
+	pageforestID           string
+	// requests and lastCookieUpdates feed optional online status diagnostics.
+	requests          int
+	lastCookieUpdates []string
 }
 
 type graphResponse struct {
@@ -185,6 +198,9 @@ func (c *linkedinClient) getJSON(ctx context.Context, path string, result any) e
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(result); err != nil {
+		if c.browserBacked {
+			return fmt.Errorf("LinkedIn did not return valid API JSON; complete any sign-in or checkpoint in your Ardia browser, then retry")
+		}
 		return fmt.Errorf("LinkedIn did not return valid API JSON; check your browser session and run linkedin auth login again")
 	}
 	return nil
@@ -213,20 +229,26 @@ func (c *linkedinClient) request(ctx context.Context, method, path string, body 
 	if err != nil {
 		return nil, fmt.Errorf("construct LinkedIn request: %w", err)
 	}
-	for key, values := range headers {
-		req.Header[key] = values
+	if file, ok := body.(interface{ browserFile() (string, int64, int64) }); ok {
+		_, first, last := file.browserFile()
+		req.ContentLength = last - first + 1
 	}
-	req.Header.Set("X-Restli-Protocol-Version", "2.0.0")
-	req.Header.Set("X-Li-Lang", "en_US")
-	req.Header.Set("Csrf-Token", c.session.JSessionID)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36")
-	req.AddCookie(&http.Cookie{Name: "li_at", Value: c.session.LIAT})
-	req.AddCookie(&http.Cookie{Name: "JSESSIONID", Value: c.session.JSessionID, Quoted: true})
+	for key, values := range headers {
+		req.Header[key] = append([]string(nil), values...)
+	}
+	c.setRequestHeaders(req)
 	c.lastRequestAt = time.Now()
+	c.lastCookieUpdates = nil
+	c.requests++
 	started := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, c.requestFailure(req, nil, started, fmt.Errorf("request LinkedIn: %w", err))
+	}
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		if err := c.mergeResponseCookies(resp); err != nil {
+			return nil, c.requestFailure(req, resp, started, err)
+		}
 	}
 	var statusError error
 	switch resp.StatusCode {
@@ -241,17 +263,77 @@ func (c *linkedinClient) request(ctx context.Context, method, path string, body 
 		}
 		statusError = fmt.Errorf("unexpected LinkedIn HTTP %d for %s", resp.StatusCode, method)
 	case http.StatusUnauthorized, http.StatusForbidden, 999:
-		statusError = fmt.Errorf("LinkedIn returned HTTP %d: sign in in your browser, complete any checkpoint, and run linkedin auth login again", resp.StatusCode)
+		if c.browserBacked {
+			statusError = fmt.Errorf("LinkedIn returned HTTP %d: complete any sign-in or checkpoint in your Ardia browser, then retry", resp.StatusCode)
+		} else {
+			statusError = fmt.Errorf("LinkedIn returned HTTP %d: sign in in your browser, complete any checkpoint, and run linkedin auth login again", resp.StatusCode)
+		}
 	case http.StatusTooManyRequests:
 		statusError = fmt.Errorf("LinkedIn rate limit (HTTP 429); try later (Retry-After: %q)", resp.Header.Get("Retry-After"))
 	default:
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			if c.browserBacked {
+				statusError = fmt.Errorf("LinkedIn redirected the request (HTTP %d); the session may have ended; stop and check your LinkedIn session in the Ardia browser", resp.StatusCode)
+				break
+			}
+			if slices.ContainsFunc(resp.Cookies(), func(cookie *http.Cookie) bool { return cookie.Name == "li_at" }) {
+				statusError = fmt.Errorf("LinkedIn ended this session (HTTP %d); stop using the CLI and check your account in the browser before signing in again", resp.StatusCode)
+				break
+			}
 			statusError = fmt.Errorf("LinkedIn redirected the request (HTTP %d); sign in in your browser and run linkedin auth login again", resp.StatusCode)
 		} else {
 			statusError = fmt.Errorf("LinkedIn returned HTTP %d", resp.StatusCode)
 		}
 	}
 	return nil, c.requestFailure(req, resp, started, statusError)
+}
+
+// setRequestHeaders shapes requests like the imported Chromium session so
+// LinkedIn sees the same browser fingerprint and cookies as its own traffic.
+// Ardia-backed requests execute in the live browser instead; its transport
+// ignores forbidden headers, reads the live CSRF cookie and reuses the real
+// browser fingerprint while preserving these application headers.
+func (c *linkedinClient) setRequestHeaders(req *http.Request) {
+	header := req.Header
+	if header.Get("Accept") == "" {
+		header.Set("Accept", "*/*")
+	}
+	if header.Get("Accept-Language") == "" {
+		header.Set("Accept-Language", browserAcceptLanguage)
+	}
+	if header.Get("Accept-Encoding") == "" {
+		header.Set("Accept-Encoding", browserAcceptEncoding)
+	}
+	header.Set("User-Agent", browserUserAgent)
+	header.Set("Sec-Ch-Ua", `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`)
+	header.Set("Sec-Ch-Ua-Mobile", "?0")
+	header.Set("Sec-Ch-Ua-Platform", `"macOS"`)
+	header.Set("Sec-Ch-Prefers-Color-Scheme", "light")
+	document := req.Method == http.MethodGet && strings.Contains(header.Get("Accept"), "text/html")
+	header.Set("Sec-Fetch-Site", "same-origin")
+	if document {
+		header.Set("Sec-Fetch-Mode", "navigate")
+		header.Set("Sec-Fetch-Dest", "document")
+		header.Set("Sec-Fetch-User", "?1")
+		header.Set("Upgrade-Insecure-Requests", "1")
+		header.Del("Csrf-Token")
+	} else {
+		header.Set("Sec-Fetch-Mode", "cors")
+		header.Set("Sec-Fetch-Dest", "empty")
+		if req.Method != http.MethodGet && req.Method != http.MethodHead && header.Get("Origin") == "" {
+			header.Set("Origin", "https://www.linkedin.com")
+		}
+		if header.Get("Referer") == "" {
+			header.Set("Referer", defaultLinkedinReferer(req.URL.Path))
+		}
+		if !c.browserBacked {
+			header.Set("Csrf-Token", c.session.JSessionID)
+		}
+		c.addBrowserApiHeaders(req)
+	}
+	if !c.browserBacked {
+		header.Set("Cookie", c.session.cookieHeader(req.URL))
+	}
 }
 
 func (c *linkedinClient) resolve(ctx context.Context, company companyRef) (companyRef, error) {

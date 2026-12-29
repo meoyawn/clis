@@ -19,11 +19,12 @@ Usage: habr-career COMMAND [OPTIONS]
   profile specialization get
       Read the single profile's headline and language selections. GET only.
   profile specialization update --patch FILE [--apply] [--backup-dir DIR]
-      Update headline/languages or append native skills by exact catalog name.
+      Update headline/languages, or append/remove native skills by exact catalog name.
       --apply saves a private backup, writes once, then verifies the native form,
       public profile and employer print view. Requires the user's authorization.
       Patch: {"headline":"Exact title","languages":[{"language_id":71,"grade_id":7}]}.
-      Optional add_skills: ["Docker","Kubernetes"]. Existing skills keep their order.
+      Optional add_skills: ["Docker","Kubernetes"] and remove_skills: ["Rust"].
+      Remaining skills keep their order; removing an unselected skill stops.
       Omitted keys are preserved; languages replaces the whole nonempty list.
       IDs/grades come from the existing profile; grade 7 is native, 5 C1, 6 C2.
       No unrelated specialization, salary, location, skills or contacts change.
@@ -45,11 +46,12 @@ Usage: habr-career COMMAND [OPTIONS]
       Read one exact native employment form: company, position, HTML description
       and current metadata. GET only; retains repeated skill/select form fields.
   resume update ALIAS --experience ID [--description-file FILE] [--position TEXT]
+                [--specialization-id ID] [--qualification-id ID]
                 [--apply] [--backup-dir DIR]
-      Preview or replace that existing employment description (native HTML),
-      its free-text position title, or both. An omitted one keeps its saved value.
-      For an imported job with both required classifications empty, specify its
-      --specialization-id ID and --qualification-id ID from the native form.
+      Preview or replace that existing employment description (native HTML), its
+      free-text position title or its native classification. Omitted values stay.
+      An imported job with an empty classification needs both IDs. Common
+      specializations: 2 backend, 3 frontend, 4 fullstack, 5 mobile.
       --apply requires the user's instruction, saves a private backup, posts the
       fresh native form once, preserves other metadata, and verifies saved fields,
       employer print text and unchanged profile/other employment passages.
@@ -57,6 +59,13 @@ Usage: habr-career COMMAND [OPTIONS]
   resume verify ALIAS --experience ID [--description-file FILE] [--position TEXT]
       GET-only description/position/form and employer print verification after an
       uncertain update. Never replay a write. Use the exact values from the update.
+  resume courses ALIAS
+      List additional-education rows with their native IDs. GET only.
+  resume delete-course ALIAS --course ID [--apply] [--backup-dir DIR]
+      Preview or delete one such row. --apply requires the user's instruction,
+      saves a private backup of its content, deletes once, then verifies that
+      only this row left the native list and the public profile. University
+      education cannot be selected.
   vacancy get ID
   vacancy response-options ID
       Read the live role and native response preflight: employer pay, location,

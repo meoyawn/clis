@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -36,21 +37,21 @@ type specialization struct {
 // edits. All other successful controls are reconstructed from fresh form/SSR data.
 func NormalizeSpecializationPatch(patch Object) (Object, error) {
 	if len(patch) == 0 {
-		return nil, fmt.Errorf("specialization patch must contain headline, languages or add_skills")
+		return nil, fmt.Errorf("specialization patch must contain headline, languages, add_skills or remove_skills")
 	}
 	out := Object{}
 	for key, value := range patch {
 		switch key {
-		case "add_skills":
+		case "add_skills", "remove_skills":
 			names, ok := value.([]any)
 			if !ok || len(names) == 0 || len(names) > 30 {
-				return nil, fmt.Errorf("add_skills requires 1–30 skill names")
+				return nil, fmt.Errorf("%s requires 1–30 skill names", key)
 			}
 			seen := map[string]bool{}
 			for _, item := range names {
 				name, ok := item.(string)
 				if !ok || name == "" || name != strings.TrimSpace(name) || seen[name] {
-					return nil, fmt.Errorf("add_skills requires unique, nonempty skill names")
+					return nil, fmt.Errorf("%s requires unique, nonempty skill names", key)
 				}
 				seen[name] = true
 			}
@@ -79,10 +80,21 @@ func NormalizeSpecializationPatch(patch Object) (Object, error) {
 			}
 			out[key] = clean
 		default:
-			return nil, fmt.Errorf("unsupported specialization patch field %q; expected headline, languages or add_skills", key)
+			return nil, fmt.Errorf("unsupported specialization patch field %q; expected headline, languages, add_skills or remove_skills", key)
+		}
+	}
+	added, _ := out["add_skills"].([]any)
+	removed, _ := out["remove_skills"].([]any)
+	for _, name := range removed {
+		if containsSkill(added, name.(string)) {
+			return nil, fmt.Errorf("skill %q is in both add_skills and remove_skills", name)
 		}
 	}
 	return out, nil
+}
+
+func containsSkill(names []any, title string) bool {
+	return slices.ContainsFunc(names, func(name any) bool { return strings.EqualFold(name.(string), title) })
 }
 
 func (c *Client) specialization(ctx context.Context) (*specialization, error) {
@@ -184,7 +196,20 @@ func specializationResumeContent(r *Resume) Object {
 	// The headline is nested alongside its edit URL, not a separate title field.
 	delete(user, "specialization")
 	fields := object(r.Fields)
-	return Object{"user": user, "about": object(fields["about"])["value"], "companies": fields["companies"], "education": fields["education"], "additionalEducation": fields["additionalEducation"]}
+	return Object{"user": user, "about": object(fields["about"])["value"], "companies": employerEntries(fields["companies"]), "education": fields["education"], "additionalEducation": fields["additionalEducation"]}
+}
+
+// employerEntries drops each employer's Habr blog counters, such as subscribersCount:
+// they move on their own and say nothing about the applicant.
+func employerEntries(companies any) []any {
+	rows, _ := object(companies)["items"].([]any)
+	out := make([]any, 0, len(rows))
+	for _, value := range rows {
+		row := maps.Clone(object(value))
+		delete(row, "habrahabr_info")
+		out = append(out, row)
+	}
+	return out
 }
 
 func sameSpecializationLanguages(a, b []any) bool {
@@ -243,7 +268,26 @@ func (c *Client) appendProfileSkills(ctx context.Context, fields url.Values, nam
 	return nil
 }
 
-func verifyProfileSkillNames(r *Resume, ids []string, requested []any) error {
+// removeProfileSkills drops selected skills by their public titles; the form itself
+// carries only numeric IDs. The remaining skills keep their order.
+func removeProfileSkills(fields url.Values, rows, names []any) error {
+	for _, requested := range names {
+		name, id := requested.(string), ""
+		for _, row := range rows {
+			skill := object(row)
+			if title, _ := skill["title"].(string); strings.EqualFold(title, name) {
+				id = number(skill["id"])
+			}
+		}
+		if id == "" || !slices.Contains(fields[profileSkillsField], id) {
+			return fmt.Errorf("skill %q is not selected in the profile", name)
+		}
+		fields[profileSkillsField] = slices.DeleteFunc(slices.Clone(fields[profileSkillsField]), func(value string) bool { return value == id })
+	}
+	return nil
+}
+
+func verifyProfileSkillNames(r *Resume, ids []string, requested, removed []any) error {
 	rows, _ := r.User["skills"].([]any)
 	if len(ids) != len(rows)+1 {
 		return fmt.Errorf("public skills differ from specialization form")
@@ -265,6 +309,11 @@ func verifyProfileSkillNames(r *Resume, ids []string, requested []any) error {
 	for _, item := range requested {
 		if !slices.ContainsFunc(titles, func(title string) bool { return strings.EqualFold(title, item.(string)) }) {
 			return fmt.Errorf("public skill %q missing", item)
+		}
+	}
+	for _, title := range titles {
+		if containsSkill(removed, title) {
+			return fmt.Errorf("public skill %q still present", title)
 		}
 	}
 	return nil
@@ -289,8 +338,10 @@ func (c *Client) VerifySpecialization(ctx context.Context, patch Object) (Object
 	if err != nil {
 		return nil, err
 	}
-	if names, ok := patch["add_skills"].([]any); ok {
-		if err := verifyProfileSkillNames(r, s.fields[profileSkillsField], names); err != nil {
+	added, addRequested := patch["add_skills"].([]any)
+	removed, removeRequested := patch["remove_skills"].([]any)
+	if addRequested || removeRequested {
+		if err := verifyProfileSkillNames(r, s.fields[profileSkillsField], added, removed); err != nil {
 			return nil, err
 		}
 	}
@@ -338,8 +389,20 @@ func (c *Client) UpdateSpecialization(ctx context.Context, patch Object, apply b
 	}
 	result := Object{"alias": before.id.String(), "before": Object{"headline": before.headline, "languages": before.languages}, "after": want, "applied": false}
 	fields := before.metadata()
-	names, skillsRequested := patch["add_skills"].([]any)
+	names, addRequested := patch["add_skills"].([]any)
+	removed, removeRequested := patch["remove_skills"].([]any)
+	skillsRequested := addRequested || removeRequested
 	if skillsRequested {
+		if removeRequested {
+			current, err := c.Resume(ctx, before.id)
+			if err != nil {
+				return nil, err
+			}
+			rows, _ := current.User["skills"].([]any)
+			if err := removeProfileSkills(fields, rows, removed); err != nil {
+				return nil, err
+			}
+		}
 		if err := c.appendProfileSkills(ctx, fields, names); err != nil {
 			return nil, err
 		}
