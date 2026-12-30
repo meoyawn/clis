@@ -542,10 +542,17 @@ func (c *Client) CreatePost(ctx context.Context, draft domain.Draft, image *Imag
 	if err != nil {
 		return domain.Post{}, fmt.Errorf("post may be published at %s/%s/status/%s; readback failed: %w", Origin, c.owner.Handle, created.ID, err)
 	}
-	if readback.Author.ID != c.owner.ID || strings.TrimSpace(readback.Text) != strings.TrimSpace(draft.Text()) || readback.ReplyTo != replyTo || len(readback.MediaIDs) != len(media) || (mediaID != "" && readback.MediaIDs[0] != mediaID) {
+	if readback.Author.ID != c.owner.ID || !samePostText(readback.Text, draft.Text()) || readback.ReplyTo != replyTo || len(readback.MediaIDs) != len(media) || (mediaID != "" && readback.MediaIDs[0] != mediaID) {
 		return domain.Post{}, fmt.Errorf("post may be published at %s but author/text/media/reply readback did not match; inspect before retrying", readback.URL)
 	}
 	return readback, nil
+}
+
+// X links bare domains too and returns them with a scheme the author never
+// typed, so example.com reads back as http://example.com.
+func samePostText(readback, draft string) bool {
+	normalize := strings.NewReplacer("https://", "", "http://", "").Replace
+	return normalize(strings.TrimSpace(readback)) == normalize(strings.TrimSpace(draft))
 }
 
 func writeFeatures() map[string]bool {

@@ -14,10 +14,14 @@ import (
 )
 
 var redesignedEntry = regexp.MustCompile(`https://abs\.twimg\.com/x-web/x-web/entry-client-[A-Za-z0-9_-]+\.js`)
-var staticModuleImport = regexp.MustCompile(`from["'](\./(?:assets/)?[A-Za-z0-9_-]+\.js)["']`)
+
+// Matches both import{…}from"./x.js" and the side-effect form import"./x.js".
+var staticModuleImport = regexp.MustCompile(`(?:from|import)["'](\./(?:assets/)?[A-Za-z0-9_-]+\.js)["']`)
 var signerModuleImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\)\\.then\\(\\w+=>\\w+\\.default\\(\\)\\)")
 var createTweetMetadata = regexp.MustCompile("params:\\{id:`([A-Za-z0-9_-]+)`,metadata:\\{\\},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:\\{([^}]+)\\}")
-var routeLazyComponent = regexp.MustCompile(`lazyComponent:([A-Za-z_$][A-Za-z0-9_$]*)[,}]`)
+
+// The /compose/post route renders a preloadable slot with this label.
+var composerSlotImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\),__vite__mapDeps\\(\\[[0-9,]*\\]\\)\\),`TweetComposerSlot`")
 var relayVariableName = regexp.MustCompile(`(__relay_internal__pv__[A-Za-z0-9_]+):`)
 var authorItemsImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\),__vite__mapDeps\\(\\[[0-9,]*\\]\\)\\),`AuthorItems`")
 var deleteTweetMetadata = regexp.MustCompile("params:\\{id:`([A-Za-z0-9_-]+)`,metadata:\\{\\},name:`deleteTweetMutation`,operationKind:`mutation`,text:null\\}")
@@ -113,39 +117,16 @@ func (c *Client) prepareRedesignedSigning(ctx context.Context) error {
 	return nil
 }
 
-// composerImport finds the module behind the /compose/post route: the route
-// names a lazy loader function, defined elsewhere, that imports the composer.
-func composerImport(routes []byte) []byte {
-	marker := []byte("path:`/compose/post`")
-	start := bytes.Index(routes, marker)
-	if start < 0 {
-		return nil
-	}
-	options := routes[start+len(marker):]
-	if next := bytes.Index(options, []byte("path:`")); next >= 0 {
-		options = options[:next]
-	}
-	loader := routeLazyComponent.FindSubmatch(options)
-	if loader == nil {
-		return nil
-	}
-	definition := regexp.MustCompile("function " + regexp.QuoteMeta(string(loader[1])) + "\\(\\)\\{return [^;]*?import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\)")
-	if match := definition.FindSubmatch(routes); match != nil {
-		return match[1]
-	}
-	return nil
-}
-
 func (c *Client) prepareRedesignedCreate(ctx context.Context) error {
 	routesURL, routes, err := c.redesignedRoutes(ctx)
 	if err != nil {
 		return err
 	}
-	reference := composerImport(routes)
-	if reference == nil {
+	slot := composerSlotImport.FindSubmatch(routes)
+	if slot == nil {
 		return fmt.Errorf("the redesigned X modules do not expose the composer import")
 	}
-	composerURL, composer, err := c.publicModule(ctx, routesURL, string(reference))
+	composerURL, composer, err := c.publicModule(ctx, routesURL, string(slot[1]))
 	if err != nil {
 		return err
 	}

@@ -34,7 +34,9 @@ func (cu *cubic) value(t float64) float64 {
 	for start < end {
 		mid = (start + end) / 2
 		xEst := bezier(cu.c[0], cu.c[2], mid)
-		if math.Abs(t-xEst) < 0.00001 {
+		// Chromium's CubicBezier epsilon. A looser one can round a color or
+		// matrix value differently from the browser and change the signature.
+		if math.Abs(t-xEst) < 1e-7 {
 			return bezier(cu.c[1], cu.c[3], mid)
 		}
 		if xEst < t {

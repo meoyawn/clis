@@ -49,14 +49,15 @@ func signingDocument() string {
 // Responses are synthetic and follow the inspected browser schema.
 func TestPostPackageLifecycle(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                                                                                               string
-		status                                                                                                                             int
-		timeout, wrongReadback, receiptError, reply, minimalReceipt, idOnlyReceipt, legacyOnlyReceipt, wrongMedia, wrongParent, redesigned bool
+		name                                                                                                                                         string
+		status                                                                                                                                       int
+		timeout, wrongReadback, receiptError, reply, minimalReceipt, idOnlyReceipt, legacyOnlyReceipt, wrongMedia, wrongParent, redesigned, bareLink bool
 	}{
 		{name: "verified image publication and duplicate no-op"},
 		{name: "own reply retains exact parent", reply: true},
 		{name: "redesigned image publication", redesigned: true},
 		{name: "redesigned own reply", redesigned: true, reply: true},
+		{name: "bare domain is read back with a scheme", bareLink: true},
 		{name: "create receipt omits duplicate legacy identifiers", minimalReceipt: true},
 		{name: "receipt contains only a post identifier", idOnlyReceipt: true},
 		{name: "receipt uses legacy post identifier", legacyOnlyReceipt: true},
@@ -81,7 +82,11 @@ func TestPostPackageLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			draft, err := domain.NewDraft("Keep the session running https://example.com/article")
+			text := "Keep the session running https://example.com/article"
+			if tc.bareLink {
+				text = "Keep the session running example.com/article"
+			}
+			draft, err := domain.NewDraft(text)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,11 +97,7 @@ func TestPostPackageLifecycle(t *testing.T) {
 			}
 			var packagePath string
 			redesignedPage := func(body string) string {
-				encoded, err := json.Marshal(body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return signingDocument() + `<script>window.__INITIAL_DATA__={"viewerId":"42","viewerScreenName":"example"};</script><script>const entryHref="https://abs.twimg.com/x-web/x-web/entry-client-fixture.js";</script><script>const result={kind:"Result.Ok",value:` + string(encoded) + `};</script>`
+				return signingDocument() + `<script>window.__INITIAL_DATA__={"viewerId":"42","viewerScreenName":"example"};</script><script>const entryHref="https://abs.twimg.com/x-web/x-web/entry-client-fixture.js";</script><script type="application/json" data-graphql-request-stream="">[{"kind":0,"requestId":0,"key":"fixture{}","name":"fixture"},{"kind":1,"requestId":0,"key":"fixture{}","result":{"kind":0,"value":` + body + `}}]</script>`
 			}
 			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host == "abs.twimg.com" {
@@ -113,10 +114,13 @@ func TestPostPackageLifecycle(t *testing.T) {
 						case strings.HasSuffix(r.URL.Path, "/shared.js"):
 							return response(200, `const token="AAAAA`+strings.Repeat("a", 70)+`";`), nil
 						case strings.HasSuffix(r.URL.Path, "/routes.js"):
-							// Live layout, 9 December 2026: the composer loader is defined
-							// before its route, and later routes import other modules inline.
-							return response(200, "function lh(){return F(async()=>{let{TweetComposerSlot:e}=await import(`./composer.js`);return{TweetComposerSlot:e}},__vite__mapDeps([1,2])).then(({TweetComposerSlot:e})=>e)}const route={path:`/compose/post`,backgroundPath:`/home`,beforeLoad:({context:e})=>{if(e)throw U({to:`/compose/post`})},lazyComponent:lh,staticData:{}};const other={path:`/i/other`,lazyComponent:()=>import(`./other.js`)};const signer=()=>import(`./signer.js`).then(e=>e.default());"), nil
+							// Live layout, 30 December 2026: a feature flag chooses between
+							// two composer slots, and other slots use the same helper.
+							return response(200, "v2=J(()=>I(()=>import(`./composer-v2.js`),__vite__mapDeps([1,2])),`ComposeModalSlot`,{serverPreload:!0}),v1=J(()=>I(()=>import(`./composer.js`),__vite__mapDeps([3])),`TweetComposerSlot`,{serverPreload:!0});const route={path:`/compose/post`,backgroundPath:`/home`,component:Jm};const signer=()=>import(`./signer.js`).then(e=>e.default());"), nil
 						case strings.HasSuffix(r.URL.Path, "/composer.js"):
+							// The mutation module is imported only for its side effects.
+							return response(200, `import"./create.js";`), nil
+						case strings.HasSuffix(r.URL.Path, "/create.js"):
 							return response(200, "const op={params:{id:`test-query`,metadata:{},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:{__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider:P}}};"), nil
 						case strings.HasSuffix(r.URL.Path, "/signer.js"):
 							return response(200, `(a[1],16);(a[2],16);`), nil

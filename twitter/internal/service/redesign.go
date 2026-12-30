@@ -14,11 +14,28 @@ import (
 	"github.com/meoyawn/clis/twitter/internal/domain"
 )
 
-var pageScripts = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script\s*>`)
+var pageScripts = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script\s*>`)
 
-// Successful Relay results are serialized either as {kind:"Result.Ok",value:…}
-// or, since December 2026, as result:$R[n]={kind:0,value:…} inside router
-// messages and later streamed chunks. Other numeric kinds are not results.
+// Since 30 December 2026 the page streams Relay results in JSON data blocks:
+// arrays of messages where kind 0 announces a request and kind 1 completes it.
+var requestStreamAttribute = regexp.MustCompile(`(?i)\sdata-graphql-request-stream(?:[\s=/]|$)`)
+
+const (
+	streamCompleted = 1
+	streamResultOK  = 0
+)
+
+type streamMessage struct {
+	Kind   int `json:"kind"`
+	Result struct {
+		Kind  int             `json:"kind"`
+		Value json.RawMessage `json:"value"`
+	} `json:"result"`
+}
+
+// Earlier pages serialized successful results as JavaScript string literals,
+// either {kind:"Result.Ok",value:…} or result:$R[n]={kind:0,value:…} inside
+// router messages and later streamed chunks. Other numeric kinds are failures.
 var streamedResult = regexp.MustCompile(`(?:kind:\s*"Result\.Ok"|\bresult:\s*(?:\$R\[\d+\]\s*=\s*)?\{\s*kind:\s*0),\s*value:\s*`)
 
 type pageIdentity struct {
@@ -26,13 +43,25 @@ type pageIdentity struct {
 	Handle string `json:"viewerScreenName"`
 }
 
-// The redesigned site streams JSON results inside router scripts. Decode only
-// those string literals; never execute the router, page code, or telemetry.
+// The redesigned site streams JSON results inside script elements. Decode only
+// that data; never execute the router, page code, or telemetry.
 func redesignedData(document []byte) (pageIdentity, []json.RawMessage, error) {
 	var identity pageIdentity
 	var results []json.RawMessage
 	for _, script := range pageScripts.FindAllSubmatch(document, -1) {
-		body := script[1]
+		body := script[2]
+		if requestStreamAttribute.Match(script[1]) {
+			var messages []streamMessage
+			if err := json.Unmarshal(body, &messages); err != nil {
+				return identity, nil, fmt.Errorf("decode X request stream: %w", err)
+			}
+			for _, message := range messages {
+				if message.Kind == streamCompleted && message.Result.Kind == streamResultOK && len(message.Result.Value) > 0 {
+					results = append(results, message.Result.Value)
+				}
+			}
+			continue
+		}
 		if _, tail, ok := bytes.Cut(body, []byte("window.__INITIAL_DATA__=")); ok {
 			if err := json.NewDecoder(bytes.NewReader(tail)).Decode(&identity); err != nil {
 				return identity, nil, fmt.Errorf("decode redesigned X account data: %w", err)

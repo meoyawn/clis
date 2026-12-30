@@ -112,11 +112,19 @@ func TestRedesignedSessionReadsConversation(t *testing.T) {
 	}
 }
 
-// testdata/x-web-post.html is a synthetic page in the x-web serialization
-// captured on 18 December 2026: router-dehydrated Relay messages carry
-// result:{kind:0,value:"JSON"}, and TweetDetail arrives in a later streamed chunk.
+// Both pages carry the same synthetic conversation in formats captured from
+// x-web. x-web-post.html is from 18 December 2026: router-dehydrated Relay
+// messages carry result:{kind:0,value:"JSON"}. x-web-post-stream.html is from
+// 30 December 2026: JSON data blocks carry the messages, including a failed and
+// an unfinished request. In both, TweetDetail arrives in a later chunk.
 func TestXWebPostPageReadsConversation(t *testing.T) {
-	page, err := os.ReadFile("testdata/x-web-post.html")
+	for _, fixture := range []string{"x-web-post.html", "x-web-post-stream.html"} {
+		t.Run(fixture, func(t *testing.T) { testXWebPostPage(t, fixture) })
+	}
+}
+
+func testXWebPostPage(t *testing.T, fixture string) {
+	page, err := os.ReadFile("testdata/" + fixture)
 	if err != nil {
 		t.Fatal(err)
 	}

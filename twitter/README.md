@@ -31,10 +31,12 @@ make a network request or prove that X still accepts the session.
 
 Network commands first read X's signed-in `/home` bootstrap and verify the viewer
 against the imported cookie identity. The redesigned `x-web` site exposes
-`window.__INITIAL_DATA__` and streams JSON results in router scripts: successful
-Relay results are `result:{kind:0,value:"JSON"}` (inspected 18 December 2026) or the
-older `{kind:"Result.Ok",value:"JSON"}`. Reads decode those JSON string literals
-directly, without executing the scripts. Account and
+`window.__INITIAL_DATA__` and streams Relay messages as JSON arrays in
+`<script type="application/json" data-graphql-request-stream>` blocks (inspected
+30 December 2026). A message of kind 0 announces a request; kind 1 completes it,
+with `result:{kind:0,value:{…}}` on success. The older string literals in router
+scripts, `result:{kind:0,value:"JSON"}` and `{kind:"Result.Ok",value:"JSON"}`, are
+still read. Reads decode this data without executing any script. Account and
 profile identities must agree; a later page switching accounts stops the command.
 The classic `__INITIAL_STATE__`/GraphQL client remains supported.
 
@@ -70,7 +72,9 @@ Post reads may follow one canonical redirect on `x.com` that preserves the exact
 post ID. Authentication, foreign-host and changed-post redirects remain errors.
 
 Publishing discovers the current entry module, composer, mutation ID and public
-client authorization from X's public module graph. Authorization is transient,
+client authorization from X's public module graph. The composer is the module of
+the `TweetComposerSlot`; CreateTweet is in it or a module it imports statically.
+Authorization is transient,
 never committed or printed. Cookies are restricted to `x.com`, `api.x.com` and
 the observed `upload.x.com` endpoint; they never accompany public bundle requests.
 Scripts, telemetry and browser actions are not executed by the CLI.
@@ -117,8 +121,9 @@ using its `package_sha256` and author handle. The hash covers author identity,
 text, image bytes and reply target, so edits require another preview and review.
 Replies are restricted to the signed-in account's own posts.
 
-One static PNG/JPEG/WebP image up to 5 MiB is supported. Publishing uploads the
-reviewed bytes using INIT, APPEND and FINALIZE before CreateTweet. Video, animated
+One static PNG/JPEG/WebP image up to 5 MiB or one MP4 video up to 512 MiB is
+supported. Publishing uploads the reviewed bytes using INIT, APPEND and FINALIZE,
+and for video polls STATUS until processing succeeds, before CreateTweet. Animated
 GIFs, polls, scheduling, bulk posts, long posts and replies to other people are
 unsupported. Text is never truncated. The CLI uses a conservative bound based on
 [twitter-text v3](https://github.com/twitter/twitter-text/blob/master/config/v3.json):
@@ -141,17 +146,18 @@ Writes derive fresh `x-client-transaction-id` metadata from the current bootstra
 verification key, animation frames and public signing module. Values are bound to
 the HTTP method, pathname and time; they are never replayed or printed.
 `api status` verifies these materials and shows discovered public query IDs.
-The obfuscated `x-web` signer uses inspected key positions only when its SHA-256
-matches the captured public bundle; unknown replacements stop before uploading or
-publishing. Classic `ondemand.s` modules expose positions parsed from their code.
+The key positions are parsed from the signing module: both classic `ondemand.s`
+and the obfuscated `x-web` signer inspected on 30 December 2026 expose them. One
+earlier `x-web` bundle hid them and is recognized by its SHA-256. A module that
+exposes no positions stops the command before uploading or publishing.
 The pure Go animation/signing implementation derives from
 [George Santiago's MIT implementation](https://github.com/ichioda/x-client-transaction-id),
 with attribution in `internal/service/transaction/LICENSE`. It performs no HTTP,
 executes no website scripts, and uses the owning service's explicit HTTP client.
 
 The redesigned contracts were inspected in signed-in Chrome on 8 November 2026.
-The Go signer was compared with the current browser signer using the same
-verification key, frames, method, path and time. Live account identity, post reads,
+On 30 December 2026 the Go signer matched X's public signing module, run in a
+browser, for 400 synthetic keys and frame sets. Live account identity, post reads,
 timeline data and publishing metadata were verified through the CLI. Image and
 reply publication are covered with synthetic HTTP tests, including exact uploaded
 bytes, API host/variables and independent readback; no live test posts are sent.
