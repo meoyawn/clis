@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/steipete/sweetcookie"
 )
@@ -31,9 +32,12 @@ const (
 	chromiumPasswordEnv = "GOOKIE_CHROMIUM_SAFE_STORAGE_PASSWORD"
 )
 
+// chromiumPasswordMu serializes reads because sweetcookie accepts the Safe
+// Storage password only through a process environment variable.
+var chromiumPasswordMu sync.Mutex
+
 // Get is sweetcookie.Get with Ardia support. Ardia cannot be combined with
-// other browsers in one call. It sets a process environment variable while
-// reading, so concurrent Ardia reads in one process are not supported.
+// other browsers in one call.
 func Get(ctx context.Context, opts sweetcookie.Options) (sweetcookie.Result, error) {
 	if !slices.Contains(opts.Browsers, Browser) {
 		return sweetcookie.Get(ctx, opts)
@@ -41,16 +45,9 @@ func Get(ctx context.Context, opts sweetcookie.Options) (sweetcookie.Result, err
 	if len(opts.Browsers) != 1 {
 		return sweetcookie.Result{}, errors.New("ardia cannot be combined with other browsers")
 	}
-	profile := opts.Profiles[Browser]
-	if !filepath.IsAbs(profile) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return sweetcookie.Result{}, err
-		}
-		if profile == "" {
-			profile = "Default"
-		}
-		profile = filepath.Join(home, userDataDir, profile)
+	profile, err := resolveProfile(opts.Profiles[Browser])
+	if err != nil {
+		return sweetcookie.Result{}, err
 	}
 	keyCtx := ctx
 	if opts.Timeout > 0 {
@@ -67,6 +64,8 @@ func Get(ctx context.Context, opts sweetcookie.Options) (sweetcookie.Result, err
 	if err != nil {
 		return sweetcookie.Result{}, fmt.Errorf("read %q from the macOS Keychain: %w", safeStorageService, err)
 	}
+	chromiumPasswordMu.Lock()
+	defer chromiumPasswordMu.Unlock()
 	// sweetcookie accepts Safe Storage passwords only through the environment.
 	previous, hadPrevious := os.LookupEnv(chromiumPasswordEnv)
 	if err := os.Setenv(chromiumPasswordEnv, password); err != nil {
@@ -82,4 +81,23 @@ func Get(ctx context.Context, opts sweetcookie.Options) (sweetcookie.Result, err
 	opts.Browsers = []sweetcookie.Browser{sweetcookie.BrowserChromium}
 	opts.Profiles = map[sweetcookie.Browser]string{sweetcookie.BrowserChromium: profile}
 	return sweetcookie.Get(ctx, opts)
+}
+
+// resolveProfile maps a profile name or absolute path to the Ardia profile
+// directory or Cookies database passed to sweetcookie.
+func resolveProfile(profile string) (string, error) {
+	if profile == "" {
+		profile = "Default"
+	}
+	if !filepath.IsAbs(profile) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		profile = filepath.Join(home, userDataDir, profile)
+	}
+	if _, err := os.Stat(profile); err != nil {
+		return "", fmt.Errorf("ardia profile %q: %w", profile, err)
+	}
+	return profile, nil
 }

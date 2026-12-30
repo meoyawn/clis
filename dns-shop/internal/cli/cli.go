@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,16 +23,20 @@ const usage = `dns-shop — public DNS (dns-shop.ru) catalog; JSON output
 Usage:
   dns-shop search QUERY [--category ID] [--filter KEY=VALUE]... [--include-filters]
   dns-shop details PRODUCT_URL_OR_CODE
+  dns-shop reviews PRODUCT_URL_OR_CODE [--rating N]... [--sort ORDER] [--page N]
   dns-shop auth login
   dns-shop auth import [--browser ardia] [--browser-profile Default]
   dns-shop auth status
 
 Options:
   --city SLUG           Required storefront city, as in /shops/SLUG/ (default kazan)
-  --page N              One server page of 24 products, starting at 1 (default 1)
-  --limit N             Trim this page locally; 0 prints all its products
+  --page N              One server page of 24 products or 10 reviews, starting at
+                        1 (default 1)
+  --limit N             Trim this page locally; 0 prints it all
   --sort ORDER          popular (default), price-asc, price-desc, new, opinion
-                        (most reviews), rating
+                        (most reviews), rating; for reviews: popular (default),
+                        date, rating, updated
+  --rating N            reviews only: keep these ratings, 1 to 5; repeat
   --category ID         Category ID from the "category" filter
   --filter KEY=VALUE    Repeat with keys/value IDs from --include-filters
   --include-filters     Add one request for the current filters and counts
@@ -56,28 +62,40 @@ and pass --city with its slug. city in the output is the session city's
 display name.
 
 price/old_price are RUB for the city. rating/review_count are what the site
-shows on the card; colour variants of one model often share them.
+shows on the card; colour variants of one model often share them. Cards round
+review_count from 1000 up; details has the exact number.
 reliability is the site's service-rating label. availability is the card's
 status (now, today, tomorrow, later, out_of_stock) or, in details, the
 schema.org value (InStock, OutOfStock, ...).
 
-details makes two requests: grouped characteristics with the description,
-then price, rating and up to three image URLs. A numeric product code adds one
-search request to resolve the product URL.
+details makes three requests: the product's ID, its full grouped
+characteristics, then the description, price, rating and up to three image
+URLs. A numeric product code adds one search request to resolve the product URL.
+
+reviews makes two requests, the product's ID and one page of reviews, plus the
+same search request for a numeric code. total, rating_counts and the average
+grades cover the reviews matching --rating, or all of them without it. grades
+are the buyers' own 1-5 scores per trait, used_for is how long the author had
+owned the product, and additions are the author's later follow-ups. To find
+how a product fails, read --rating 1 --rating 2 --rating 3. Page 1 may add the
+site's pinned review.
 
 No images are fetched automatically. Download selected URLs with curl/wget and
 view saved files locally. There is no image subcommand.
 
-Requests without a Qrator protection cookie are rejected. auth login shows the
-storefront in this CLI's own window with a fresh anonymous session; a person
-completes any check, selects the city and closes the window. --timeout does not
-limit it. auth import instead reads the cookies an Ardia profile directory
-(name or absolute path; macOS only) already holds. Only protection, city and
-language cookies are saved, with owner-only permissions; account, cart and
-analytics cookies are excluded. auth status and auth import make no HTTP
-requests. No command opens a browser. When the protection cookie
-is missing or expired, or a request hits a protection page or HTTP 401/403/429,
-the command exits without retrying; a person runs auth login, then reruns it.
+Requests carry the site's Qrator protection cookie, which lives about 15
+minutes. When it is missing or stale, or a request hits a protection page or
+HTTP 401/403/429, the command loads the storefront in a hidden system web view
+with a fresh in-memory session, lets Qrator's own check run there (at most
+30s), saves the renewed protection cookies while keeping the city cookies, and
+retries once. auth login shows the storefront in this CLI's own window with a
+fresh anonymous session; a person completes any check, selects the city and
+closes the window. --timeout does not limit it. auth import instead seeds the
+session from the cookies an Ardia profile directory (name or absolute path;
+macOS only) already holds. Only protection, city and language cookies are
+saved, with owner-only permissions; account, cart and analytics cookies are
+excluded. auth status and auth import make no HTTP requests. No interactive
+browser is opened and the hidden web view writes nothing to disk.
 `
 
 type repeated []string
@@ -86,12 +104,16 @@ func (r *repeated) String() string     { return strings.Join(*r, ", ") }
 func (r *repeated) Set(s string) error { *r = append(*r, s); return nil }
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	return run(ctx, args, stdout, stderr, webviewProtection)
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, renewCookies renewFunc) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		_, err := io.WriteString(stdout, usage)
 		return err
 	}
 	command := args[0]
-	if command != "search" && command != "details" && command != "auth" {
+	if command != "search" && command != "details" && command != "reviews" && command != "auth" {
 		return fmt.Errorf("unknown command %q; use --help", command)
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -111,6 +133,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fs.StringVar(&o.Category, "category", "", "category ID")
 		fs.StringVar(&sortValue, "sort", "popular", "sort order")
 		fs.Var(&filters, "filter", "KEY=VALUE")
+	}
+	var ro service.ReviewOptions
+	if command == "reviews" {
+		fs.IntVar(&ro.Page, "page", 1, "server page")
+		fs.IntVar(&ro.Limit, "limit", 0, "local output limit")
+		fs.StringVar(&sortValue, "sort", "popular", "review order")
+		fs.Func("rating", "rating from 1 to 5", func(v string) error {
+			n, err := strconv.Atoi(v)
+			ro.Ratings = append(ro.Ratings, n)
+			return err
+		})
 	}
 	var profile, browser string
 	if command == "auth" {
@@ -149,8 +182,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("search requires a query")
 		}
 	}
-	if command == "details" && fs.NArg() != 1 {
-		return fmt.Errorf("details requires exactly one product URL or code")
+	if command == "reviews" {
+		var err error
+		if ro.Sort, err = domain.NewReviewSortFromValue(sortValue); err != nil {
+			return err
+		}
+		if err = ro.Validate(); err != nil {
+			return err
+		}
+	}
+	if (command == "details" || command == "reviews") && fs.NArg() != 1 {
+		return fmt.Errorf("%s requires exactly one product URL or code", command)
 	}
 	if command == "auth" && (fs.NArg() != 1 || (fs.Arg(0) != "login" && fs.Arg(0) != "import" && fs.Arg(0) != "status")) {
 		return fmt.Errorf("auth requires login, import or status")
@@ -195,8 +237,32 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err = service.RequireCity(s, *city); err != nil {
 		return err
 	}
-	if service.FreshProtection(s) == "" {
-		return &service.BlockedError{}
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	renewed := false
+	renew := func() ([]*http.Cookie, error) {
+		if renewed {
+			return nil, errors.New("the renewed protection cookie was rejected too")
+		}
+		renewed = true
+		fresh, err := renewCookies(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("renew catalog protection cookie: %w", err)
+		}
+		next, err := service.RenewProtection(s, fresh, service.ProtectionMargin)
+		if err != nil {
+			return nil, err
+		}
+		s = next
+		if err = service.SaveSession(*sessionPath, s); err != nil {
+			return nil, err
+		}
+		return fresh, nil
+	}
+	if service.FreshProtection(s, service.ProtectionMargin) == "" {
+		if _, err = renew(); err != nil {
+			return err
+		}
 	}
 	if *ua != "" {
 		s.UserAgent = *ua
@@ -205,12 +271,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, *timeout)
-	defer cancel()
+	client.SetProtectionRenewer(func(context.Context) ([]*http.Cookie, error) { return renew() })
 	var result any
-	if command == "search" {
+	switch command {
+	case "search":
 		result, err = client.Search(ctx, strings.Join(fs.Args(), " "), o)
-	} else {
+	case "reviews":
+		result, err = client.Reviews(ctx, fs.Arg(0), ro)
+	default:
 		result, err = client.Details(ctx, fs.Arg(0))
 	}
 	if err != nil {

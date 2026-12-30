@@ -1,12 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -68,13 +71,19 @@ func (c *Client) Search(ctx context.Context, query string, o Options) (*domain.R
 		return nil, err
 	}
 	// The redirect to the best-matching category drops sort, page and filter
-	// parameters; re-apply them to the category URL once.
-	if final := resp.url.Query(); resp.url.Path == "/search/" && final.Get("category") != "" && o.Category == "" {
-		lost := false
-		for key := range q {
-			if final.Get(key) == "" {
-				final.Set(key, q.Get(key))
-				lost = true
+	// parameters; re-apply them to the category search once. A /catalog/ page
+	// also drops the query, which the filters request needs.
+	if o.Category == "" {
+		final, lost := resp.url.Query(), false
+		if m := catalogPath.FindStringSubmatch(resp.url.Path); m != nil {
+			final, lost = url.Values{"q": {query}, "category": {m[1]}}, o.IncludeFilters
+		}
+		if final.Get("category") != "" {
+			for key := range q {
+				if final.Get(key) == "" {
+					final.Set(key, q.Get(key))
+					lost = true
+				}
 			}
 		}
 		if lost {
@@ -138,7 +147,8 @@ type container struct {
 }
 
 var (
-	digits      = regexp.MustCompile(`\d+`)
+	catalogPath = regexp.MustCompile(`^/catalog/([0-9a-f]{16})/`)
+	cardCount   = regexp.MustCompile(`(\d+(?:[.,]\d+)?)([kк]?)`)
 	categoryRe  = regexp.MustCompile(`в категории\s+(.+)$`)
 	buyStateRe  = regexp.MustCompile(`\{"type":"product-buy","hash":"([0-9a-f]+)"[^{}]*\},`)
 	productGUID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -193,10 +203,7 @@ func card(s *goquery.Selection, origin string) domain.Product {
 	}
 	if rating.Length() > 0 {
 		rating.Find("b").Remove()
-		if m := digits.FindString(strings.ReplaceAll(rating.Text(), " ", "")); m != "" {
-			n, _ := strconv.Atoi(m)
-			p.ReviewCount = &n
-		}
+		p.ReviewCount = reviewCount(rating.Text())
 	}
 	p.Reliability = strings.TrimSpace(s.Find(".catalog-product__service-rating").First().Text())
 	s.Find(".catalog-product__spec").Each(func(_ int, spec *goquery.Selection) {
@@ -207,6 +214,23 @@ func card(s *goquery.Selection, origin string) domain.Product {
 		}
 	})
 	return p
+}
+
+// reviewCount reads a card's counter, which the site shortens from 1000: "2.7k".
+func reviewCount(text string) *int {
+	m := cardCount.FindStringSubmatch(strings.Join(strings.Fields(text), ""))
+	if m == nil {
+		return nil
+	}
+	v, err := strconv.ParseFloat(strings.ReplaceAll(m[1], ",", "."), 64)
+	if err != nil {
+		return nil
+	}
+	if m[2] != "" {
+		v *= 1000
+	}
+	n := int(math.Round(v))
+	return &n
 }
 
 func absolute(origin, href string) string {
@@ -346,11 +370,45 @@ func selected(raw json.RawMessage) any {
 	return nil
 }
 
-// Details reads the characteristics fragment and the product microdata. A
-// numeric product code is resolved through the storefront search first.
+// Details reads the full specifications and the product microdata.
 func (c *Client) Details(ctx context.Context, input string) (*domain.Details, error) {
+	page, err := c.product(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	p := domain.Product{ID: page.id, URL: page.url, Images: []string{}}
+	full, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/pwa/pwa/get-product/?" + url.Values{"id": {page.id}}.Encode(), xhr: true, referer: page.url})
+	if err != nil {
+		return nil, err
+	}
+	specs, err := parseSpecifications(full.body)
+	if err != nil {
+		return nil, err
+	}
+	p.Characteristics = append(missingGroups(page.specs, specs), specs...)
+	micro, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/product/microdata/" + page.id + "/", xhr: true, referer: page.url})
+	if err != nil {
+		return nil, err
+	}
+	if err = applyMicrodata(&p, micro.body); err != nil {
+		return nil, err
+	}
+	return &domain.Details{Product: p, HTTPRequests: c.requests}, nil
+}
+
+// productPage is what the page's short characteristics fragment tells: the
+// product's GUID, which its URL does not contain, and a few specifications.
+type productPage struct {
+	id    string
+	url   string
+	specs []domain.Characteristic
+}
+
+// product resolves a product URL or numeric code.
+func (c *Client) product(ctx context.Context, input string) (*productPage, error) {
 	input = strings.TrimSpace(input)
 	var u *url.URL
+	var err error
 	if isCode(input) {
 		resp, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/search/?" + url.Values{"q": {input}}.Encode()})
 		if err != nil {
@@ -360,18 +418,15 @@ func (c *Client) Details(ctx context.Context, input string) (*domain.Details, er
 			return nil, fmt.Errorf("product code %s did not open a product page", input)
 		}
 		u = resp.url
-	} else {
-		var err error
-		if u, err = c.pageURL(input); err != nil {
-			return nil, err
-		}
+	} else if u, err = c.pageURL(input); err != nil {
+		return nil, err
 	}
 	rest, ok := strings.CutPrefix(u.Path, "/product/")
 	if !ok || strings.HasPrefix(rest, "characteristics/") || strings.Count(strings.Trim(rest, "/"), "/") != 1 {
-		return nil, fmt.Errorf("details requires a /product/ID/SLUG/ URL or a numeric product code")
+		return nil, fmt.Errorf("%q is not a /product/ID/SLUG/ URL or a numeric product code", input)
 	}
-	productURL := c.origin + "/product/" + rest
-	chars, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/product/characteristics/" + rest, xhr: true, referer: productURL})
+	page := &productPage{url: c.origin + "/product/" + rest}
+	resp, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/product/characteristics/" + rest, xhr: true, referer: page.url})
 	if err != nil {
 		return nil, err
 	}
@@ -379,22 +434,36 @@ func (c *Client) Details(ctx context.Context, input string) (*domain.Details, er
 		Result bool   `json:"result"`
 		HTML   string `json:"html"`
 	}
-	if err = json.Unmarshal(chars.body, &fragment); err != nil || !fragment.Result {
+	if err = json.Unmarshal(resp.body, &fragment); err != nil || !fragment.Result {
 		return nil, fmt.Errorf("decode characteristics: unexpected response")
 	}
-	p, err := parseCharacteristics(fragment.HTML)
+	doc, err := document([]byte(fragment.HTML))
 	if err != nil {
 		return nil, err
 	}
-	p.URL = productURL
-	micro, err := c.fetch(ctx, request{method: http.MethodGet, target: c.origin + "/product/microdata/" + p.ID + "/", xhr: true, referer: productURL})
-	if err != nil {
-		return nil, err
+	page.id = productGUID.FindString(doc.Find("[data-best-price-url]").AttrOr("data-best-price-url", ""))
+	if page.id == "" {
+		return nil, fmt.Errorf("characteristics fragment lacks the product ID")
 	}
-	if err = applyMicrodata(&p, micro.body); err != nil {
-		return nil, err
-	}
-	return &domain.Details{Product: p, HTTPRequests: c.requests}, nil
+	doc.Find(".product-characteristics__group").Each(func(_ int, g *goquery.Selection) {
+		group := clean(g.Find(".product-characteristics__group-title").First().Text())
+		g.Find(".product-characteristics__spec").Each(func(_ int, s *goquery.Selection) {
+			name := clean(s.Find(".product-characteristics__spec-title-content").First().Text())
+			value := clean(s.Find(".product-characteristics__spec-value").First().Text())
+			if name != "" && value != "" {
+				page.specs = append(page.specs, domain.Characteristic{Group: group, Name: name, Value: value})
+			}
+		})
+	})
+	return page, nil
+}
+
+// missingGroups returns the named groups only the page fragment has, such as
+// the warranty and country. Its unnamed group repeats the full specifications.
+func missingGroups(fragment, full []domain.Characteristic) []domain.Characteristic {
+	return slices.DeleteFunc(slices.Clone(fragment), func(f domain.Characteristic) bool {
+		return f.Group == "" || slices.ContainsFunc(full, func(c domain.Characteristic) bool { return c.Group == f.Group })
+	})
 }
 
 func isCode(s string) bool {
@@ -409,30 +478,40 @@ func isCode(s string) bool {
 	return true
 }
 
-func parseCharacteristics(fragment string) (domain.Product, error) {
-	doc, err := document([]byte(fragment))
-	if err != nil {
-		return domain.Product{}, err
+// parseSpecifications keeps the site's order of groups, which a Go map would lose.
+// The product page's own characteristics fragment lists only a short selection.
+func parseSpecifications(body []byte) ([]domain.Characteristic, error) {
+	var out struct {
+		Result bool `json:"result"`
+		Data   struct {
+			Characteristics json.RawMessage `json:"characteristics"`
+		} `json:"data"`
 	}
-	p := domain.Product{Images: []string{}, Characteristics: []domain.Characteristic{}}
-	p.ID = productGUID.FindString(doc.Find("[data-best-price-url]").AttrOr("data-best-price-url", ""))
-	if p.ID == "" {
-		return p, fmt.Errorf("characteristics fragment lacks the product ID")
+	if err := json.Unmarshal(body, &out); err != nil || !out.Result {
+		return nil, fmt.Errorf("decode specifications: unexpected response")
 	}
-	doc.Find(".product-characteristics__group").Each(func(_ int, g *goquery.Selection) {
-		group := strings.Join(strings.Fields(g.Find(".product-characteristics__group-title").First().Text()), " ")
-		g.Find(".product-characteristics__spec").Each(func(_ int, s *goquery.Selection) {
-			name := strings.Join(strings.Fields(s.Find(".product-characteristics__spec-title-content").First().Text()), " ")
-			value := strings.Join(strings.Fields(s.Find(".product-characteristics__spec-value").First().Text()), " ")
-			if name != "" && value != "" {
-				p.Characteristics = append(p.Characteristics, domain.Characteristic{Group: group, Name: name, Value: value})
-			}
-		})
-	})
-	if len(p.Characteristics) == 0 {
-		return p, fmt.Errorf("characteristics fragment has no specifications")
+	d := json.NewDecoder(bytes.NewReader(out.Data.Characteristics))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("the product has no specifications")
 	}
-	return p, nil
+	specs := []domain.Characteristic{}
+	for d.More() {
+		group, err := d.Token()
+		if err != nil {
+			return nil, fmt.Errorf("decode specifications: %w", err)
+		}
+		var items []struct {
+			Title string `json:"title"`
+			Value string `json:"value"`
+		}
+		if err = d.Decode(&items); err != nil {
+			return nil, fmt.Errorf("decode specifications in group %v: %w", group, err)
+		}
+		for _, item := range items {
+			specs = append(specs, domain.Characteristic{Group: fmt.Sprint(group), Name: clean(item.Title), Value: clean(item.Value)})
+		}
+	}
+	return specs, nil
 }
 
 func applyMicrodata(p *domain.Product, body []byte) error {
@@ -482,11 +561,15 @@ func ValidCity(slug string) bool { return citySlug.MatchString(slug) }
 // StoreCity is the city the storefront prices and stocks pages for. The site
 // keeps it in a server-signed cookie, so it can only be chosen in the browser.
 type StoreCity struct {
+	ID   string
 	Slug string
 	Name string
 }
 
-var cityNameRe = regexp.MustCompile(`"cityName":("(?:[^"\\]|\\.)*")`)
+var (
+	cityIDRe   = regexp.MustCompile(`"city":"([0-9a-f-]{36})"`)
+	cityNameRe = regexp.MustCompile(`"cityName":("(?:[^"\\]|\\.)*")`)
+)
 
 // SessionCity reads the session's city cookies without a request.
 func SessionCity(s Session) StoreCity {
@@ -501,6 +584,9 @@ func SessionCity(s Session) StoreCity {
 			raw, err := url.QueryUnescape(c.Value)
 			if err != nil {
 				continue
+			}
+			if m := cityIDRe.FindStringSubmatch(raw); m != nil {
+				city.ID = m[1]
 			}
 			if m := cityNameRe.FindStringSubmatch(raw); m != nil {
 				_ = json.Unmarshal([]byte(m[1]), &city.Name)

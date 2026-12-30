@@ -71,6 +71,7 @@ func (c *Client) fetchSearch(ctx context.Context, path string, opt RequestOption
 	var requests int
 	var sources []string
 	var warnings []string
+	constraints := current.Query()
 	for redirects := 0; ; redirects++ {
 		p, err := c.fetchPage(ctx, path, target, opt, cookiesFor)
 		if p != nil {
@@ -87,8 +88,10 @@ func (c *Client) fetchSearch(ctx context.Context, path string, opt RequestOption
 			return p, path, fmt.Errorf("%w: exceeded %d search redirects", err, maxSearchRedirects)
 		}
 		next, nextTarget, validationErr := searchRedirectURL(redirect.target)
+		var nextConstraints url.Values
 		if validationErr == nil {
-			validationErr = sameSearchRedirectConstraints(current.Query(), next.Query())
+			nextConstraints = searchConstraints(next, constraints.Get("brand"))
+			validationErr = sameSearchRedirectConstraints(constraints, nextConstraints)
 		}
 		if validationErr != nil {
 			return p, path, fmt.Errorf("%w: invalid search redirect: %w", err, validationErr)
@@ -104,9 +107,10 @@ func (c *Client) fetchSearch(ctx context.Context, path string, opt RequestOption
 			return p, path, fmt.Errorf("%w: search redirect loop", err)
 		}
 		visited[key] = true
-		if !current.Query().Has("brand") && next.Query().Has("brand") {
-			warnings = append(warnings, fmt.Sprintf("Ozon inferred brand=%s from the search query.", next.Query().Get("brand")))
+		if !constraints.Has("brand") && nextConstraints.Has("brand") {
+			warnings = append(warnings, fmt.Sprintf("Ozon inferred brand=%s from the search query.", nextConstraints.Get("brand")))
 		}
+		constraints = nextConstraints
 		jar.SetCookies(target, redirect.cookies)
 		current, path = next, next.String()
 		target = nextTarget

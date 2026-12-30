@@ -350,8 +350,11 @@ func (a AuthStore) Status() (*AuthStatus, error) {
 }
 
 // freshCookieSet validates the anonymous DDoS-Guard cookies received from the
-// hidden web view. It keeps the full valid anonymous set because the catalog
-// rejects requests carrying only one or two of these cookies.
+// hidden web view. It requires __ddg1_, which the site issues only after the
+// challenge accepted the client; a challenge page alone sets the other cookies
+// and would otherwise be persisted and retried pointlessly. It keeps the full
+// valid anonymous set because the catalog rejects requests carrying only one
+// or two of these cookies.
 func freshCookieSet(fresh []*http.Cookie, now time.Time) ([]Cookie, []*http.Cookie, error) {
 	var stored []Cookie
 	var picked []*http.Cookie
@@ -397,7 +400,7 @@ func freshCookieSet(fresh []*http.Cookie, now time.Time) ([]Cookie, []*http.Cook
 		index[key] = len(stored)
 		stored = append(stored, c)
 		picked = append(picked, out)
-		if c.Name == "__ddg1_" || c.Name == "__ddg2_" {
+		if c.Name == "__ddg1_" {
 			ready = true
 		}
 	}

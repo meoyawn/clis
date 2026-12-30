@@ -202,9 +202,10 @@ func TestRenewRejectsUnusableFreshSetAndPreservesNewerImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, fresh := range [][]*http.Cookie{
-		{{Name: "__ddg5_", Value: "no-readiness", Domain: ".megastroy.com", Path: "/"}},                                 // #nosec G124 -- Synthetic incomplete renewal.
-		{{Name: "PHPSESSID", Value: "account-session", Domain: ".megastroy.com", Path: "/"}},                            // #nosec G124 -- Synthetic account cookie.
-		{{Name: "__ddg2_", Value: "expired", Domain: ".megastroy.com", Path: "/", Expires: time.Now().Add(-time.Hour)}}, // #nosec G124 -- Synthetic expired renewal.
+		{{Name: "__ddg5_", Value: "no-readiness", Domain: ".megastroy.com", Path: "/"}},                                                                                    // #nosec G124 -- Synthetic incomplete renewal.
+		{{Name: "__ddg2_", Value: "challenge-only", Domain: ".megastroy.com", Path: "/"}, {Name: "__ddg5_", Value: "challenge-only", Domain: ".megastroy.com", Path: "/"}}, // #nosec G124 -- Challenge page cookies before __ddg1_ clearance.
+		{{Name: "PHPSESSID", Value: "account-session", Domain: ".megastroy.com", Path: "/"}},                                                                               // #nosec G124 -- Synthetic account cookie.
+		{{Name: "__ddg1_", Value: "expired", Domain: ".megastroy.com", Path: "/", Expires: time.Now().Add(-time.Hour)}},                                                    // #nosec G124 -- Synthetic expired renewal.
 	} {
 		if _, err := store.Renew(context.Background(), current, fresh); err == nil || strings.Contains(err.Error(), "account-session") || strings.Contains(err.Error(), "no-readiness") {
 			t.Fatalf("unusable renewal accepted or leaked value: %v", err)
@@ -433,7 +434,10 @@ func TestVerifyRejectedRenewalFailsOnceAndReportsRenewed(t *testing.T) {
 		if renewals.Add(1) > 1 {
 			t.Error("renewal ran more than once")
 		}
-		return []*http.Cookie{{Name: "__ddg2_", Value: "fresh", Domain: ".megastroy.com", Path: "/"}}, nil // #nosec G124 -- Synthetic renewal cookie.
+		return []*http.Cookie{
+			{Name: "__ddg1_", Value: "fresh1", Domain: ".megastroy.com", Path: "/"}, // #nosec G124 -- Synthetic renewed clearance cookie.
+			{Name: "__ddg2_", Value: "fresh", Domain: ".megastroy.com", Path: "/"},  // #nosec G124 -- Synthetic renewal cookie.
+		}, nil
 	})
 	if err == nil || !strings.Contains(err.Error(), "renewed DDoS-Guard cookies were rejected too") || status == nil || status.Verified || status.HTTPRequests != 2 {
 		t.Fatalf("renewed rejection handling wrong: status=%+v err=%v", status, err)
@@ -442,7 +446,7 @@ func TestVerifyRejectedRenewalFailsOnceAndReportsRenewed(t *testing.T) {
 		t.Fatalf("requests=%d client=%d renewals=%d", requests.Load(), client.requests, renewals.Load())
 	}
 	updated, loadErr := store.Load()
-	if loadErr != nil || len(updated.Cookies) != 1 || updated.Cookies[0].Value != "fresh" {
+	if loadErr != nil || len(updated.Cookies) != 2 {
 		t.Fatalf("successful renewal was not persisted before retry rejection: %+v %v", updated, loadErr)
 	}
 }

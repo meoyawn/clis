@@ -1,7 +1,8 @@
-// Package webview shows the storefront in a window of the system web engine
-// (WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux) so that a
-// person can complete the site's check and choose a city without an external
-// browser. It opens only for an explicit login and never passes a check itself.
+// Package webview uses the system web engine (WKWebView on macOS, WebView2 on
+// Windows, WebKitGTK on Linux) to show the storefront for an explicit login and
+// to let Qrator's own script run unmodified in a hidden window when the saved
+// clearance is missing or stale. The CLI only reads the cookies the engine
+// received; it never computes or forges the check.
 package webview
 
 import (
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -74,6 +77,123 @@ func start(ctx context.Context) error {
 	defer gate.mu.Unlock()
 	return gate.err
 }
+
+// Cookies loads origin in a hidden web view with a fresh in-memory session
+// and returns that session's cookies for origin once the site has served a
+// page to a load that already carried the cookie named ready. A challenge
+// page, served before that cookie exists, never counts, so the result does
+// not depend on how the site names or versions its scripts.
+// Nothing is written to disk.
+func Cookies(ctx context.Context, origin, ready string) ([]*http.Cookie, error) {
+	if err := start(ctx); err != nil {
+		return nil, err
+	}
+	session := mygo.NewEphemeralSession()
+	wake := make(chan struct{}, 1)
+	notify := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	var initialSettled, reloading, reloadCompleted atomic.Bool
+	failed := make(chan error, 1)
+	var w *mygo.Window
+	mygo.RunOnMain(func() {
+		w = mygo.NewWindow(mygo.WindowOptions{Width: 1024, Height: 768, Hidden: true, SkipTaskbar: true,
+			Page: mygo.PageOptions{Untrusted: true, Session: session}})
+		page := w.Page()
+		// A challenge page's script can set its clearance cookie after the
+		// document parsed without starting a navigation mygo reports. Once
+		// the first page is ready and the cookie exists, load origin once
+		// more; then wait for that page to commit or be DOM-ready. A finished
+		// load is not required: storefront analytics and beacons can keep the
+		// hidden page loading indefinitely.
+		page.OnDidNavigate(func(string) {
+			if reloading.Load() {
+				reloadCompleted.Store(true)
+			}
+			notify()
+		})
+		page.OnDOMReady(func() {
+			initialSettled.Store(true)
+			if reloading.Load() {
+				reloadCompleted.Store(true)
+			}
+			notify()
+		})
+		page.OnDidFinishLoad(func() {
+			initialSettled.Store(true)
+			notify()
+		})
+		page.OnDidFailLoad(func(e *mygo.LoadError) {
+			select {
+			case failed <- e:
+			default:
+			}
+		})
+		if err := page.LoadURL(origin); err != nil {
+			select {
+			case failed <- err:
+			default:
+			}
+		}
+	})
+	defer mygo.RunOnMain(func() { w.Close() })
+	hasReady := func(list []mygo.Cookie) bool {
+		for _, c := range list {
+			if c.Name == ready && c.Value != "" {
+				return true
+			}
+		}
+		return false
+	}
+	listCookies := func() ([]*http.Cookie, bool, error) {
+		list, err := session.Cookies.List(mygo.CookieFilter{URL: origin})
+		if err != nil {
+			return nil, false, err
+		}
+		if !hasReady(list) {
+			return nil, false, nil
+		}
+		cookies := make([]*http.Cookie, 0, len(list))
+		for _, c := range list {
+			cookies = append(cookies, &http.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Expires: c.Expires, Secure: c.Secure, HttpOnly: c.HTTPOnly})
+		}
+		return cookies, true, nil
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case err := <-failed:
+			return nil, err
+		case <-wake:
+		case <-ticker.C:
+		}
+		cookies, has, err := listCookies()
+		if err != nil {
+			return nil, err
+		}
+		if !reloading.Load() {
+			if initialSettled.Load() && has {
+				reloading.Store(true)
+				if err := w.Page().LoadURL(origin); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if reloadCompleted.Load() && has {
+			return cookies, nil
+		}
+	}
+}
+
+// Timeout bounds one renewal; the site's check normally finishes in seconds.
+const Timeout = 30 * time.Second
 
 // Visit is what the engine holds when the person closes the window.
 type Visit struct {

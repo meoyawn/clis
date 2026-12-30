@@ -77,12 +77,13 @@ func start(ctx context.Context) error {
 	return gate.err
 }
 
-// Cookies loads origin in a hidden web view with a fresh in-memory session
-// and returns that session's cookies for origin once the site has served a
-// page to a load that already carried one of the named cookies. DDoS-Guard's
-// spinner and challenge page are served before those cookies exist, so they
-// never count, regardless of how the site names or versions its scripts.
-// Nothing is written to disk.
+// Cookies loads origin in a hidden web view with a fresh in-memory session.
+// It waits for the first page to settle and one of the named ready cookies,
+// reloads origin once, and returns that session's cookies for origin after the
+// reload commits. For DDoS-Guard the ready cookie is ddg_last_challenge, which
+// its script writes only when the check is complete; loading the storefront
+// before that cookie exists only restarts the challenge and yields rejected
+// cookies. Nothing is written to disk.
 func Cookies(ctx context.Context, origin string, ready ...string) ([]*http.Cookie, error) {
 	if err := start(ctx); err != nil {
 		return nil, err

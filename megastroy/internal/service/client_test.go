@@ -458,8 +458,8 @@ func TestChallengeRenewalFailureAndRejectedRetry(t *testing.T) {
 		want      string
 	}{
 		{"renewal failure", true, nil, errors.New("web view could not run"), "web view could not run"},
-		{"renewed rejected", true, []*http.Cookie{{Name: "__ddg2_", Value: "fresh", Path: "/"}}, nil, "renewed DDoS-Guard cookies were rejected too"}, // #nosec G124 -- Synthetic renewal cookie for the plain HTTP test server.
-		{"invalid renewal", true, []*http.Cookie{{Name: "PHPSESSID", Value: "private", Path: "/"}}, nil, "no fresh DDoS-Guard clearance cookies"},     // #nosec G124 -- Synthetic invalid renewal cookie.
+		{"renewed rejected", true, []*http.Cookie{{Name: "__ddg1_", Value: "fresh1", Path: "/"}, {Name: "__ddg2_", Value: "fresh", Path: "/"}}, nil, "renewed DDoS-Guard cookies were rejected too"}, // #nosec G124 -- Synthetic renewed cookies for the plain HTTP test server.
+		{"invalid renewal", true, []*http.Cookie{{Name: "PHPSESSID", Value: "private", Path: "/"}}, nil, "no fresh DDoS-Guard clearance cookies"},                                                    // #nosec G124 -- Synthetic invalid renewal cookie.
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			session := Session{Version: 1, Browser: "firefox", ImportedAt: time.Now().UTC(), Cookies: []Cookie{
@@ -521,7 +521,10 @@ func TestChallengeRenewsAtMostOncePerClient(t *testing.T) {
 	var renewals atomic.Int32
 	client.SetRenewProtection(func(context.Context) ([]*http.Cookie, error) {
 		renewals.Add(1)
-		return []*http.Cookie{{Name: "__ddg2_", Value: "fresh", Path: "/"}}, nil // #nosec G124 -- Synthetic renewal cookie.
+		return []*http.Cookie{
+			{Name: "__ddg1_", Value: "fresh1", Path: "/"}, // #nosec G124 -- Synthetic renewed clearance cookie.
+			{Name: "__ddg2_", Value: "fresh", Path: "/"},  // #nosec G124 -- Synthetic renewal cookie.
+		}, nil
 	})
 	if err := client.renew(context.Background()); err != nil {
 		t.Fatal(err)

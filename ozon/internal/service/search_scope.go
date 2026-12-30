@@ -143,6 +143,27 @@ func sameSearchRedirectConstraints(want, got url.Values) error {
 	return sameSearchConstraints(want, got)
 }
 
+// Ozon can move an explicit brand filter into the category path, as in
+// /category/shavers-1/acme-100/?text=... Restore the requested brand from the
+// path so that it stays a constraint on this and every later redirect.
+func searchConstraints(u *url.URL, brand string) url.Values {
+	q := u.Query()
+	if !q.Has("brand") && skuPattern.MatchString(brand) && categoryPathHasBrand(u.Path, brand) {
+		q.Set("brand", brand)
+	}
+	return q
+}
+
+// The first segment after /category/ is always a category, never a brand.
+func categoryPathHasBrand(path, brand string) bool {
+	rest, ok := strings.CutPrefix(path, "/category/")
+	if !ok {
+		return false
+	}
+	segments := strings.Split(strings.Trim(rest, "/"), "/")
+	return len(segments) > 1 && strings.HasSuffix(segments[len(segments)-1], "-"+brand)
+}
+
 func sameSearchConstraints(want, got url.Values) error {
 	keys := make([]string, 0, len(want)+len(got))
 	for k := range want {

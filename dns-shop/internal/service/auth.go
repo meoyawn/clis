@@ -18,8 +18,8 @@ import (
 
 const BrowserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 
-// protectionCookie is the Qrator session cookie the storefront sets after its check.
-const protectionCookie = "qrator_jsid2"
+// ProtectionMargin treats a protection cookie expiring sooner as stale.
+const ProtectionMargin = 30 * time.Second
 
 type Session struct {
 	UserAgent  string        `json:"user_agent"`
@@ -133,7 +133,7 @@ func ImportSession(ctx context.Context, path, profile, ua string) (*AuthStatus, 
 	}
 	r, err := ardia.Get(ctx, opts)
 	if err != nil {
-		return nil, fmt.Errorf("read Ardia cookies using sweetcookie: check profile and OS Keychain access")
+		return nil, fmt.Errorf("read Ardia cookies using sweetcookie: %w", err)
 	}
 	s := Session{UserAgent: ua, ImportedAt: time.Now().UTC(), Profile: profile}
 	for _, c := range r.Cookies {
@@ -151,8 +151,8 @@ func ImportSession(ctx context.Context, path, profile, ua string) (*AuthStatus, 
 			hasProtection = true
 		}
 	}
-	if !hasProtection {
-		return nil, fmt.Errorf("no usable catalog cookies found; open %s in Ardia, complete any check manually, then import the same profile", Origin)
+	if !hasProtection && SessionCity(s).Slug == "" {
+		return nil, fmt.Errorf("no usable catalog cookies found; open %s in Ardia, complete any check manually and select a city, then import the same profile", Origin)
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
@@ -183,16 +183,61 @@ func SaveLogin(path, ua string, cookies []*http.Cookie) error {
 			s.Cookies = append(s.Cookies, saved)
 		}
 	}
-	if FreshProtection(s) == "" {
+	if FreshProtection(s, 0) == "" {
 		return fmt.Errorf("the window was closed before the site finished its check; the saved session is unchanged")
 	}
 	return SaveSession(path, s)
 }
 
-// FreshProtection returns the value of an unexpired protection cookie, or "".
-func FreshProtection(s Session) string {
+// RenewProtection replaces the session's Qrator cookies with those a browser
+// engine received after passing the site's check, keeping the saved city and
+// language cookies. It fails unless a fresh protection cookie results.
+func RenewProtection(s Session, fresh []*http.Cookie, margin time.Duration) (Session, error) {
+	now := time.Now().UTC()
+	cookies := make([]SavedCookie, 0, len(s.Cookies)+len(fresh))
+	for _, old := range s.Cookies {
+		if !strings.HasPrefix(old.Name, "qrator_") {
+			cookies = append(cookies, old)
+		}
+	}
+	for _, c := range fresh {
+		if c == nil || !strings.HasPrefix(c.Name, "qrator_") || c.MaxAge < 0 {
+			continue
+		}
+		saved := SavedCookie{Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path, Secure: c.Secure, HTTPOnly: c.HttpOnly}
+		if saved.Path == "" {
+			saved.Path = "/"
+		}
+		if c.MaxAge > 0 {
+			expires := now.Add(time.Duration(c.MaxAge) * time.Second)
+			saved.Expires = &expires
+		} else if !c.Expires.IsZero() {
+			expires := c.Expires.UTC()
+			saved.Expires = &expires
+		}
+		if !validCookie(saved) || (saved.Expires != nil && !saved.Expires.After(now)) {
+			continue
+		}
+		cookies = append(cookies, saved)
+	}
+	s.Cookies = cookies
+	if FreshProtection(s, margin) == "" {
+		return Session{}, fmt.Errorf("the web view received no fresh %s cookie", ProtectionCookie)
+	}
+	if s.UserAgent == "" {
+		s.UserAgent = BrowserUserAgent
+	}
+	if s.ImportedAt.IsZero() {
+		s.ImportedAt = now
+	}
+	return s, nil
+}
+
+// FreshProtection returns the value of a protection cookie that stays valid
+// for at least margin, or "" when the session has none.
+func FreshProtection(s Session, margin time.Duration) string {
 	for _, c := range s.Cookies {
-		if c.Name == protectionCookie && (c.Expires == nil || c.Expires.After(time.Now())) {
+		if c.Name == ProtectionCookie && (c.Expires == nil || c.Expires.After(time.Now().Add(margin))) {
 			return c.Value
 		}
 	}

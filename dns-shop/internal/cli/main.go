@@ -12,7 +12,7 @@ import (
 )
 
 // Main runs the command-line application. The web view's loop starts on the
-// main goroutine only for auth login.
+// main goroutine only when auth login or hidden protection renewal needs it.
 func Main() { os.Exit(webview.Run(runMain)) }
 
 func runMain() int {
