@@ -77,7 +77,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, setup set
 	scope := "sku"
 	filters := filterValues{}
 	if command == "search" || command == "reviews" {
-		flags.IntVar(&page, "page", 1, "page number")
+		pageUsage := "page number"
+		if command == "reviews" {
+			pageUsage = "page number, 1 to 5"
+		}
+		flags.IntVar(&page, "page", 1, pageUsage)
 		flags.StringVar(&cursor, "cursor", "", "next_cursor from the previous response")
 		flags.IntVar(&limit, "limit", 0, "maximum results printed; 0 prints the full page")
 	}

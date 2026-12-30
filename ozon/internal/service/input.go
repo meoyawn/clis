@@ -132,6 +132,12 @@ func pageNumber(value string) (int, error) {
 	return n, nil
 }
 
+// Ozon serves reviews in blocks of five pages. page_key selects the block and
+// page only the offset inside it, so without a key page 8 repeats page 3. The
+// response echoes the requested page with the same paging data as the real one,
+// so a wrong block cannot be detected after the request.
+const maxReviewPageWithoutKey = 5
+
 type ReviewsOptions struct {
 	Page   int
 	Cursor string
@@ -168,10 +174,17 @@ func ReviewsPath(ref ItemReference, o ReviewsOptions) (string, error) {
 		if m == nil || m[1] != ref.SKU || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/reviews") {
 			return "", fmt.Errorf("review cursor must belong to SKU %s", ref.SKU)
 		}
-		if _, err := pageNumber(u.Query().Get("page")); err != nil {
+		n, err := pageNumber(u.Query().Get("page"))
+		if err != nil {
 			return "", err
 		}
+		if n > maxReviewPageWithoutKey && u.Query().Get("page_key") == "" {
+			return "", fmt.Errorf("review cursor for page %d has no page_key; pass next_cursor from the previous response unchanged", n)
+		}
 		return p, nil
+	}
+	if o.Page > maxReviewPageWithoutKey {
+		return "", fmt.Errorf("review page %d cannot be requested by number: Ozon repeats pages 1-%d instead; run --page %d, then follow next_cursor with --cursor", o.Page, maxReviewPageWithoutKey, maxReviewPageWithoutKey)
 	}
 	q := url.Values{"sort": {o.Sort.String()}, "reviewsVariantMode": {o.Scope.parameter()}}
 	if o.Page > 1 {

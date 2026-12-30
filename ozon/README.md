@@ -172,10 +172,12 @@ was sent, use `cart list` to check the outcome before repeating it.
 - `message`: contextual information, such as an explicit no-results response.
 
 Use the returned `next_cursor` with `--cursor` to continue the same search or
-product reviews. `--page N` is also available. A cursor includes the query,
-filters, sorting, and review scope; it cannot be combined with `--page`,
-`--filter`, `--sort`, or `--scope`. `--limit` and search `--include-filters` are
-allowed with cursors. Later search pages may not contain facets.
+product reviews. `--page N` is also available; `reviews` accepts only pages 1–5
+there, because Ozon repeats them for higher numbers. To read further, follow
+`next_cursor` from page 5. A cursor includes the query, filters, sorting, and
+review scope; it cannot be combined with `--page`, `--filter`, `--sort`, or
+`--scope`. `--limit` and search `--include-filters` are allowed with cursors.
+Later search pages may not contain facets.
 
 **`--limit` trims output; it does not reduce the HTTP request or fetch more pages.**
 The default is `0` (print the whole fetched page). A limited response's cursor

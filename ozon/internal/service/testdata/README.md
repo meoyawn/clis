@@ -9,5 +9,9 @@ select widget type prefixes, since Ozon changes the numeric layout IDs. Wire
 fixtures use JSON-encoded strings inside `widgetStates`; tests also exercise
 direct object states.
 
+`reviews-page-8.json` is what Ozon returns for review page 8 whether or not the
+request carries `page_key`: without it the reviews come from page 3, but the
+paging data is the same.
+
 Private captures can be replayed locally with `OZON_HAR_DIR`. They are not needed
 for the normal test suite.

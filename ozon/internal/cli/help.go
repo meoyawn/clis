@@ -84,6 +84,8 @@ By default, reviews and total cover this SKU; --scope all includes other variant
 rating is Ozon's rating across all variants in both scopes.
 
 Continue the same product with --cursor using next_cursor from the previous response.
+--page reaches only pages 1-5; Ozon repeats them for higher numbers. To read further,
+follow next_cursor from page 5.
 Do not combine --cursor with --page, --scope or --sort. --limit trims this page.
 
 Examples:
