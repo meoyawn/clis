@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,6 +27,27 @@ var relayVariableName = regexp.MustCompile(`(__relay_internal__pv__[A-Za-z0-9_]+
 var authorItemsImport = regexp.MustCompile("import\\(`(\\./[A-Za-z0-9_-]+\\.js)`\\),__vite__mapDeps\\(\\[[0-9,]*\\]\\)\\),`AuthorItems`")
 var deleteTweetMetadata = regexp.MustCompile("params:\\{id:`([A-Za-z0-9_-]+)`,metadata:\\{\\},name:`deleteTweetMutation`,operationKind:`mutation`,text:null\\}")
 
+var importMapAttribute = regexp.MustCompile(`(?i)\stype\s*=\s*["']?importmap\b`)
+
+// moduleImportMap reads the page's import map. Since 31 December 2026 modules
+// import each other by stable names, which the CDN answers with 404; browsers
+// request the file that the map gives instead. Earlier pages have no map.
+func moduleImportMap(document string) (map[string]string, error) {
+	for _, script := range pageScripts.FindAllStringSubmatch(document, -1) {
+		if !importMapAttribute.MatchString(script[1]) {
+			continue
+		}
+		var value struct {
+			Imports map[string]string `json:"imports"`
+		}
+		if err := json.Unmarshal([]byte(script[2]), &value); err != nil {
+			return nil, fmt.Errorf("decode the X import map: %w", err)
+		}
+		return value.Imports, nil
+	}
+	return nil, nil
+}
+
 func (c *Client) publicModule(ctx context.Context, base, reference string) (string, []byte, error) {
 	parent, err := url.Parse(base)
 	if err != nil {
@@ -36,6 +58,11 @@ func (c *Client) publicModule(ctx context.Context, base, reference string) (stri
 		return "", nil, err
 	}
 	target := parent.ResolveReference(relative)
+	if mapped := c.importMap[target.String()]; mapped != "" {
+		if target, err = url.Parse(mapped); err != nil {
+			return "", nil, fmt.Errorf("invalid X import map address: %w", err)
+		}
+	}
 	if target.Scheme != "https" || target.Host != "abs.twimg.com" || target.User != nil || target.RawQuery != "" || target.Fragment != "" || !strings.HasPrefix(target.Path, "/x-web/x-web/") {
 		return "", nil, fmt.Errorf("unsupported X public module %q", target.String())
 	}
@@ -67,6 +94,10 @@ func (c *Client) redesignedRoutes(ctx context.Context) (string, []byte, error) {
 	entry := redesignedEntry.FindString(c.bootstrapDocument)
 	if entry == "" {
 		return "", nil, fmt.Errorf("the redesigned X bootstrap has no public entry module")
+	}
+	var err error
+	if c.importMap, err = moduleImportMap(c.bootstrapDocument); err != nil {
+		return "", nil, err
 	}
 	entryURL, source, err := c.publicModule(ctx, entry, "")
 	if err != nil {

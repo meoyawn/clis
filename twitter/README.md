@@ -74,6 +74,10 @@ post ID. Authentication, foreign-host and changed-post redirects remain errors.
 Publishing discovers the current entry module, composer, mutation ID and public
 client authorization from X's public module graph. The composer is the module of
 the `TweetComposerSlot`; CreateTweet is in it or a module it imports statically.
+Since 31 December 2026 modules import each other by stable names that the CDN
+answers with 404. The page's `<script type="importmap">` gives the published file
+for each, and the CLI follows it; pages without a map work as before. A module
+that still cannot be fetched stops the command.
 Authorization is transient,
 never committed or printed. Cookies are restricted to `x.com`, `api.x.com` and
 the observed `upload.x.com` endpoint; they never accompany public bundle requests.
@@ -115,7 +119,10 @@ go run . posts create --text-file /path/to/post.txt --image /path/to/illustratio
 go run . posts create --text-file /path/to/link.txt --reply-to https://x.com/example/status/123456789
 ```
 
-Default create is read-only and uploads nothing. Review the exact author, text,
+Default create is read-only and uploads nothing. `ready_to_publish` is true when no
+saved attempt blocks the package and X's current create operation and request
+signer were found; otherwise `not_ready_reason` says why. It does not prove that X
+will accept the upload or the post. Review the exact author, text,
 image path/hash, and reply target with the human. Only publish an approved package
 using its `package_sha256` and author handle. The hash covers author identity,
 text, image bytes and reply target, so edits require another preview and review.
@@ -129,6 +136,10 @@ unsupported. Text is never truncated. The CLI uses a conservative bound based on
 [twitter-text v3](https://github.com/twitter/twitter-text/blob/master/config/v3.json):
 Unicode weights apply, but URLs before shortening and complex emoji sequences
 may be overcounted. This can reject some otherwise valid 280-character posts.
+
+The create operation and signer are found before anything is saved. A failure up to
+that point says that nothing was sent and leaves no attempt, so the same package
+can be published again.
 
 A private 0600 attempt is saved before the first mutation. There is one create
 attempt, followed by independent focal-post readback. Only matching author, text,

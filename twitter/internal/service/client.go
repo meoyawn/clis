@@ -30,6 +30,7 @@ type Client struct {
 	transaction       *transaction.Generator
 	redesigned        bool
 	publicModules     map[string][]byte
+	importMap         map[string]string
 	relayVariables    map[string]bool
 	chatModule        []byte
 }

@@ -44,19 +44,71 @@ func signingDocument() string {
 	return doc
 }
 
+// xWebModules is the public module graph of the redesigned site as inspected on
+// 30 December 2026. A feature flag chooses between two composer slots, other
+// slots use the same helper, and the composer imports the mutation module only
+// for its side effects.
+var xWebModules = map[string]string{
+	"entry-client-fixture.js": `import{a}from"./assets/shared.js";import{b}from"./assets/routes.js";`,
+	"assets/shared.js":        `const token="AAAAA` + strings.Repeat("a", 70) + `";`,
+	"assets/routes.js":        "v2=J(()=>I(()=>import(`./composer-v2.js`),__vite__mapDeps([1,2])),`ComposeModalSlot`,{serverPreload:!0}),v1=J(()=>I(()=>import(`./composer.js`),__vite__mapDeps([3])),`TweetComposerSlot`,{serverPreload:!0});const route={path:`/compose/post`,backgroundPath:`/home`,component:Jm};const signer=()=>import(`./signer.js`).then(e=>e.default());",
+	"assets/composer.js":      `import"./create.js";`,
+	"assets/create.js":        "const op={params:{id:`test-query`,metadata:{},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:{__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider:P}}};",
+	"assets/signer.js":        `(a[1],16);(a[2],16);`,
+}
+
+const xWebBase = "https://abs.twimg.com/x-web/x-web/"
+
+// Since 31 December 2026 modules import each other by stable names that are not
+// published; the page's import map gives the published file. Modules missing
+// from the map, here the signer, are published under the imported name.
+var xWebImportMap = map[string]string{
+	"assets/shared.js":   "assets/shared-published.js",
+	"assets/routes.js":   "assets/routes-published.js",
+	"assets/composer.js": "assets/composer-published.js",
+	"assets/create.js":   "assets/create-published.js",
+}
+
+func xWebPage(body string, importMap bool) string {
+	page := signingDocument()
+	if importMap {
+		imports := map[string]string{}
+		for name, published := range xWebImportMap {
+			imports[xWebBase+name] = xWebBase + published
+		}
+		data, _ := json.Marshal(map[string]any{"imports": imports})
+		page += `<script type="importmap" nonce="fixture">` + string(data) + `</script>`
+	}
+	return page + `<script>window.__INITIAL_DATA__={"viewerId":"42","viewerScreenName":"example"};</script><script>const entryHref="` + xWebBase + `entry-client-fixture.js";</script><script type="application/json" data-graphql-request-stream="">[{"kind":0,"requestId":0,"key":"fixture{}","name":"fixture"},{"kind":1,"requestId":0,"key":"fixture{}","result":{"kind":0,"value":` + body + `}}]</script>`
+}
+
+func xWebModule(path string, importMap bool) *http.Response {
+	requested := strings.TrimPrefix(path, "/x-web/x-web/")
+	for name, source := range xWebModules {
+		if importMap && xWebImportMap[name] != "" {
+			name = xWebImportMap[name]
+		}
+		if name == requested {
+			return response(200, source)
+		}
+	}
+	return response(404, "")
+}
+
 // This boundary test owns the publish lifecycle: read-only preview, exact image
 // upload, independent readback, and a private durable guard across invocations.
 // Responses are synthetic and follow the inspected browser schema.
 func TestPostPackageLifecycle(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                                                                                                         string
-		status                                                                                                                                       int
-		timeout, wrongReadback, receiptError, reply, minimalReceipt, idOnlyReceipt, legacyOnlyReceipt, wrongMedia, wrongParent, redesigned, bareLink bool
+		name                                                                                                                                                    string
+		status                                                                                                                                                  int
+		timeout, wrongReadback, receiptError, reply, minimalReceipt, idOnlyReceipt, legacyOnlyReceipt, wrongMedia, wrongParent, redesigned, importMap, bareLink bool
 	}{
 		{name: "verified image publication and duplicate no-op"},
 		{name: "own reply retains exact parent", reply: true},
 		{name: "redesigned image publication", redesigned: true},
 		{name: "redesigned own reply", redesigned: true, reply: true},
+		{name: "redesigned modules renamed by an import map", redesigned: true, importMap: true},
 		{name: "bare domain is read back with a scheme", bareLink: true},
 		{name: "create receipt omits duplicate legacy identifiers", minimalReceipt: true},
 		{name: "receipt contains only a post identifier", idOnlyReceipt: true},
@@ -96,9 +148,7 @@ func TestPostPackageLifecycle(t *testing.T) {
 				wireTweet = strings.Replace(wireTweet, `"legacy":{`, `"legacy":{"in_reply_to_status_id_str":"122",`, 1)
 			}
 			var packagePath string
-			redesignedPage := func(body string) string {
-				return signingDocument() + `<script>window.__INITIAL_DATA__={"viewerId":"42","viewerScreenName":"example"};</script><script>const entryHref="https://abs.twimg.com/x-web/x-web/entry-client-fixture.js";</script><script type="application/json" data-graphql-request-stream="">[{"kind":0,"requestId":0,"key":"fixture{}","name":"fixture"},{"kind":1,"requestId":0,"key":"fixture{}","result":{"kind":0,"value":` + body + `}}]</script>`
-			}
+			redesignedPage := func(body string) string { return xWebPage(body, tc.importMap) }
 			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host == "abs.twimg.com" {
 					if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
@@ -108,25 +158,7 @@ func TestPostPackageLifecycle(t *testing.T) {
 						return response(200, `(a[1],16);(a[2],16);`), nil
 					}
 					if tc.redesigned {
-						switch {
-						case strings.HasSuffix(r.URL.Path, "/entry-client-fixture.js"):
-							return response(200, `import{a}from"./assets/shared.js";import{b}from"./assets/routes.js";`), nil
-						case strings.HasSuffix(r.URL.Path, "/shared.js"):
-							return response(200, `const token="AAAAA`+strings.Repeat("a", 70)+`";`), nil
-						case strings.HasSuffix(r.URL.Path, "/routes.js"):
-							// Live layout, 30 December 2026: a feature flag chooses between
-							// two composer slots, and other slots use the same helper.
-							return response(200, "v2=J(()=>I(()=>import(`./composer-v2.js`),__vite__mapDeps([1,2])),`ComposeModalSlot`,{serverPreload:!0}),v1=J(()=>I(()=>import(`./composer.js`),__vite__mapDeps([3])),`TweetComposerSlot`,{serverPreload:!0});const route={path:`/compose/post`,backgroundPath:`/home`,component:Jm};const signer=()=>import(`./signer.js`).then(e=>e.default());"), nil
-						case strings.HasSuffix(r.URL.Path, "/composer.js"):
-							// The mutation module is imported only for its side effects.
-							return response(200, `import"./create.js";`), nil
-						case strings.HasSuffix(r.URL.Path, "/create.js"):
-							return response(200, "const op={params:{id:`test-query`,metadata:{},name:`CreateTweet`,operationKind:`mutation`,text:null,providedVariables:{__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider:P}}};"), nil
-						case strings.HasSuffix(r.URL.Path, "/signer.js"):
-							return response(200, `(a[1],16);(a[2],16);`), nil
-						default:
-							t.Fatalf("unexpected public module %s", r.URL.Path)
-						}
+						return xWebModule(r.URL.Path, tc.importMap), nil
 					}
 					bundle := `const token="AAAAA` + strings.Repeat("a", 70) + `";`
 					for _, op := range []string{"UserByScreenName", "TweetDetail", "CreateTweet", "UserOriginalsTimeline"} {
@@ -343,6 +375,86 @@ func TestPostPackageLifecycle(t *testing.T) {
 			info, err := os.Stat(packagePath)
 			if err != nil || info.Mode().Perm() != 0600 {
 				t.Fatalf("attempt record is not private: %v", err)
+			}
+		})
+	}
+}
+
+// A failure before the first upload or create request leaves nothing behind;
+// any later failure keeps the record that blocks another attempt.
+func TestFailedPublicationBlocksOnlyAfterFirstRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name, module, source string
+		sent                 bool
+	}{
+		{name: "module is not published", module: "routes.js"},
+		{name: "no request signer", module: "signer.js", source: "const unrelated=1;"},
+		{name: "no create operation", module: "create.js", source: "const unrelated=1;"},
+		{name: "upload is refused", sent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			broken, writes := true, 0
+			newClient := func() *service.Client {
+				client := service.NewClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					switch {
+					case r.Method != http.MethodGet:
+						writes++
+						return response(503, ""), nil
+					case r.URL.Path == "/home":
+						return response(200, xWebPage(`{"data":{"viewer":{"user_results":{"result":`+userJSON+`}}}}`, false)), nil
+					case broken && tc.module != "" && strings.HasSuffix(r.URL.Path, "/"+tc.module):
+						if tc.source == "" {
+							return response(404, ""), nil
+						}
+						return response(200, tc.source), nil
+					default:
+						return xWebModule(r.URL.Path, false), nil
+					}
+				})}, service.Session{AuthToken: "synthetic-auth", CSRF: "synthetic-csrf", TWID: "u%3D42"})
+				if _, err := client.Bootstrap(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				return client
+			}
+			imagePath := filepath.Join(dir, "illustration.png")
+			if err := os.WriteFile(imagePath, []byte("\x89PNG\r\n\x1a\nsynthetic"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			image, err := service.LoadImage(imagePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			draft, err := domain.NewDraft("Synthetic post")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := newClient()
+			p := preview(client.Owner(), draft, image, nil, nil)
+			ready := checkReadiness(context.Background(), client, dir, p)
+			if ready.Ready != tc.sent || (ready.Reason == "") != tc.sent || writes != 0 {
+				t.Fatalf("preview before publishing: %+v, writes=%d", ready, writes)
+			}
+			err = publishPackage(context.Background(), client, draft, image, nil, nil, dir, p, io.Discard)
+			if err == nil || strings.Contains(err.Error(), "nothing was sent") == tc.sent || strings.Contains(err.Error(), "unconfirmed") != tc.sent || (writes == 1) != tc.sent {
+				t.Fatalf("writes=%d err=%v", writes, err)
+			}
+			// X recovers; only an attempt that reached it still blocks.
+			broken = false
+			before := writes
+			if ready := checkReadiness(context.Background(), newClient(), dir, p); ready.Ready == tc.sent {
+				t.Fatalf("preview after the failure: %+v", ready)
+			}
+			if tc.sent {
+				if err := os.Remove(attemptPath(dir, p)); err != nil {
+					t.Fatal(err)
+				}
+				if ready := checkReadiness(context.Background(), newClient(), dir, p); ready.Ready {
+					t.Fatal("a leftover receipt no longer blocks the package")
+				}
+			}
+			if writes != before {
+				t.Fatal("a preview wrote to X")
 			}
 		})
 	}

@@ -38,7 +38,9 @@ Usage:
   go run . posts delete [--apply --expect-author HANDLE --expect-sha256 HASH] ID|URL
 
 Create previews by default, including the exact author, text, image hash and
-reply target. It never uploads in preview. Review that package before using
+reply target. It never uploads in preview. ready_to_publish means that no saved
+attempt blocks this package and that X's current create operation and request
+signer were found; not_ready_reason says what is missing. Review that package before using
 --publish with its package_sha256. Replies are supported only to your own posts.
 people follow previews the account, recipient and current relationship. --send
 follows only the expected account ID, saves a private receipt and verifies the
@@ -63,6 +65,8 @@ saves its receipt, and verifies the returned ID or a deletion acknowledgement
 followed by an independent read confirming absence. No retries.
 Text is never truncated. A conservative 280-character upper bound may overcount
 URLs and compound emoji. A saved attempt blocks duplicate/uncertain sends.
+A failure before the first upload or create request says that nothing was sent
+and saves no attempt, so the same package can be published again.
 
 auth import/status are local-only. --profile names an Ardia profile directory
 or absolute path; Ardia import is macOS-only. Other commands verify the selected
@@ -303,18 +307,24 @@ func create(ctx context.Context, args []string, dir string, out, errOut io.Write
 	if *publish && (*expectAuthor == "" || *expectHash == "") {
 		return fmt.Errorf("--publish requires the reviewed --expect-author and --expect-sha256")
 	}
-	c, err := loadClient(dir)
-	if err != nil {
+	stopped := func(err error) error {
+		if *publish {
+			return notSent(err)
+		}
 		return err
 	}
+	c, err := loadClient(dir)
+	if err != nil {
+		return stopped(err)
+	}
 	if _, err := c.Bootstrap(ctx); err != nil {
-		return err
+		return stopped(err)
 	}
 	var parent *domain.Post
 	if *reply != "" {
 		p, err := c.ReadPost(ctx, ref)
 		if err != nil {
-			return err
+			return stopped(err)
 		}
 		if p.Author.ID != c.Owner().ID {
 			return fmt.Errorf("--reply-to %q belongs to another account; this CLI supports own-post replies only", *reply)
@@ -323,7 +333,7 @@ func create(ctx context.Context, args []string, dir string, out, errOut io.Write
 	}
 	result := preview(c.Owner(), draft, image, video, parent)
 	if !*publish {
-		return writeJSON(out, result)
+		return writeJSON(out, checkReadiness(ctx, c, dir, result))
 	}
 	if !strings.EqualFold(strings.TrimPrefix(*expectAuthor, "@"), result.Author.Handle) || *expectHash != result.SHA256 {
 		return fmt.Errorf("author or package changed; preview again before publishing")
@@ -346,31 +356,81 @@ func preview(owner domain.Profile, draft domain.Draft, image *service.Image, vid
 	return packagePreview{Author: owner, Text: draft.Text(), Image: image, Video: video, ReplyTo: parent, LengthUpperBound: draft.LengthUpperBound(), SHA256: fmt.Sprintf("%x", sha256.Sum256(reviewed))}
 }
 
-func publishPackage(ctx context.Context, c *service.Client, draft domain.Draft, image *service.Image, video *service.Video, parent *domain.Post, dir string, result packagePreview, out io.Writer) error {
-	history := filepath.Join(dir, "posts")
-	if err := os.MkdirAll(history, 0700); err != nil {
-		return err
+type readyPreview struct {
+	packagePreview
+	Ready  bool   `json:"ready_to_publish"`
+	Reason string `json:"not_ready_reason,omitempty"`
+}
+
+// checkReadiness runs the checks that publishing makes before its first upload
+// or create request. It only reads.
+func checkReadiness(ctx context.Context, c *service.Client, dir string, result packagePreview) readyPreview {
+	previous, err := savedAttempt(attemptPath(dir, result), result)
+	if err == nil && previous != nil {
+		err = fmt.Errorf("already published at %s", previous.Post.URL)
 	}
-	path := filepath.Join(history, result.SHA256+".json")
-	result.AttemptPath = path
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, os.ErrExist) {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
+	if err == nil {
+		err = c.PrepareWriteMetadata(ctx)
+	}
+	return readyPreview{packagePreview: result, Ready: err == nil, Reason: errorText(err)}
+}
+
+func attemptPath(dir string, result packagePreview) string {
+	return filepath.Join(dir, "posts", result.SHA256+".json")
+}
+
+func receiptPath(attempt string) string { return attempt + ".receipt.json" }
+
+// savedAttempt returns the verified publication of the same package, nil when
+// there is no record, or an error when a record blocks another attempt.
+func savedAttempt(path string, result packagePreview) (*packagePreview, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(receiptPath(path)); !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("an earlier attempt left receipt %q without its record; inspect it and your profile before retrying; no POST made", receiptPath(path))
 		}
-		var previous packagePreview
-		if err := json.Unmarshal(data, &previous); err != nil {
-			return fmt.Errorf("existing attempt record is invalid; inspect %q before retrying", path)
-		}
-		if previous.SHA256 == result.SHA256 && previous.Author.ID == result.Author.ID && previous.Text == result.Text && previous.Published && previous.Verified && previous.Post != nil {
-			previous.AlreadyPresent = true
-			return writeJSON(out, previous)
-		}
-		return fmt.Errorf("an earlier attempt is unconfirmed; inspect your profile and private record %q before retrying; no POST made", path)
+		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	var previous packagePreview
+	if err := json.Unmarshal(data, &previous); err != nil {
+		return nil, fmt.Errorf("existing attempt record is invalid; inspect %q before retrying", path)
+	}
+	if previous.SHA256 == result.SHA256 && previous.Author.ID == result.Author.ID && previous.Text == result.Text && previous.Published && previous.Verified && previous.Post != nil {
+		return &previous, nil
+	}
+	return nil, fmt.Errorf("an earlier attempt is unconfirmed; inspect your profile and private record %q before retrying; no POST made", path)
+}
+
+// notSent marks failures before the first upload or create request.
+func notSent(err error) error {
+	return fmt.Errorf("nothing was sent to X and no attempt was saved: %w", err)
+}
+
+func publishPackage(ctx context.Context, c *service.Client, draft domain.Draft, image *service.Image, video *service.Video, parent *domain.Post, dir string, result packagePreview, out io.Writer) error {
+	path := attemptPath(dir, result)
+	previous, err := savedAttempt(path, result)
+	if err != nil {
 		return err
+	}
+	if previous != nil {
+		previous.AlreadyPresent = true
+		return writeJSON(out, previous)
+	}
+	if err := c.PrepareWriteMetadata(ctx); err != nil {
+		return notSent(err)
+	}
+	history := filepath.Dir(path)
+	if err := os.MkdirAll(history, 0700); err != nil {
+		return notSent(err)
+	}
+	result.AttemptPath = path
+	// Exclusive creation also stops a concurrent run of the same package.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("create private attempt record; no POST made: %w", err)
 	}
 	writeErr := writeJSON(f, result)
 	if writeErr == nil {
@@ -378,15 +438,15 @@ func publishPackage(ctx context.Context, c *service.Client, draft domain.Draft, 
 	}
 	closeErr := f.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
-		return err
+		return notSent(errors.Join(err, os.Remove(path)))
 	}
 	replyID := ""
 	if parent != nil {
 		replyID = parent.ID
 	}
-	receipt, err := os.OpenFile(path+".receipt.json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	receipt, err := os.OpenFile(receiptPath(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return fmt.Errorf("create private receipt file before publication: %w", err)
+		return notSent(errors.Join(fmt.Errorf("create private receipt file before publication: %w", err), os.Remove(path)))
 	}
 	defer receipt.Close()
 	post, err := c.CreatePost(ctx, draft, image, video, replyID, receipt)
