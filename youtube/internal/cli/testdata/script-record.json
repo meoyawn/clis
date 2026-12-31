@@ -1,0 +1,24 @@
+{
+  "session": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status&upload_id=old",
+  "resource": {
+    "snippet": {
+      "title": "How to Grow Tomatoes on a Balcony",
+      "description": "Pots, soil & light.\n\n00:00 Pots",
+      "tags": [
+        "tomatoes",
+        "balcony garden"
+      ],
+      "categoryId": "26",
+      "defaultLanguage": "en",
+      "defaultAudioLanguage": "en"
+    },
+    "status": {
+      "privacyStatus": "public",
+      "selfDeclaredMadeForKids": false,
+      "containsSyntheticMedia": true
+    }
+  },
+  "id": "oldvideo001",
+  "privacy": "public",
+  "thumbnail": "THUMBNAIL_SHA256"
+}

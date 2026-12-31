@@ -20,6 +20,7 @@ projects:
   tastycoffee: tastycoffee
   twitter: twitter
   uslugi-tatar: uslugi-tatar
+  youtube: youtube
 
 versionConstraint: '>=2.6.2 <3.0.0'
 

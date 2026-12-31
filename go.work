@@ -23,4 +23,5 @@ use (
 	./tastycoffee
 	./twitter
 	./uslugi-tatar
+	./youtube
 )
